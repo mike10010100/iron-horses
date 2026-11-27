@@ -18,7 +18,8 @@ Inspired by [@bonkbureau](https://www.instagram.com/bonkbureau/reel/DgOIq-3BgCS/
 - **12-Wrangler Giant Capture**: Share a room URL (`?room=FRONTIER1`) when self-hosting `npm start` for live WebSocket multiplayer — or press `P` solo (including on GitHub Pages) to rally AI cowboys into a full 12-rope circle around a Giant!
 - **County Fair 3-Lap Oval Derby**: Enter the fairgrounds (white rails, red-roofed announcer booth, cheering grandstands, spinning Ferris wheel) and press `R` to race 5 rival locomotives for gold & trophies.
 - **Cross-Breeding Corral & Ranch Gear Shop**: Mix any two breeds (`B`) into a Gen-2+ hybrid with inherited anatomy, blended livery, and hybrid vigor — and spend your winnings on **Braided Rawhide / Steel Cable** lassos and **Superheater / Turbo** boilers!
-- **Procedural Steam Audio & Soft Volumetric Smoke**: Synthesized speed-synced chugging, breed-pitched 3-chime whistles, brass bell (`H`), Rossini *William Tell Overture* finale fanfare, and soft painted smoke plumes.
+- **AAA Frontier Graphics Pipeline (`ULTRA` / `HIGH` / `BALANCED`)**: Physically-based Preetham Rayleigh+Mie golden-hour sky, baked PMREM cubemap IBL on riveted normal-mapped steel/brass locomotives (with glowing ember fireboxes & volumetric headlamps), real-time planar mirror river reflections, custom GLSL per-pixel sandstone-strata PBR terrain with glossy wet shorelines, up to **30,000 GPU-instanced wind-swaying 3D grass blades** that flatten under moving trains, sunlit volumetric smoke plumes, wheel-rut trails, and HDR `HalfFloatType` `UnrealBloomPass` + Western split-tone cinematic color grading. Press `G` (or pass `?quality=ultra|high|balanced`) to switch presets live.
+- **Spatial Canyon Foley & Interactive Multi-Track Music**: Convolution canyon reverb, authentic 5-pipe brass steam chime whistles, 7-partial cast-bronze bells (`H`), 4-beat double-acting steam cylinder chugging + rushing river splash foley, physically-modeled Karplus-Strong acoustic Western guitar exploration music, and a 4-part orchestral *William Tell Overture* finale during County Fair Derbies & 12-Wrangler Giant Hunts (`M` toggles music).
 
 ## Running Locally
 
@@ -60,3 +61,4 @@ npm run check      # Runs lint + typecheck + unit tests + production build
 | `B` / `Tab` | Open Ranch Corral (Stable / Cross-Breed / Gear Shop / Posse Room) |
 | `1–9` | Quick-switch active mount from Stable |
 | `C` / Scroll Wheel | Cycle camera mode (Auto / Top-Down / Follow / Cinematic) & zoom |
+| `G` / `M` | Cycle graphics preset (`ULTRA` / `HIGH` / `BALANCED`) / Toggle soundtrack |

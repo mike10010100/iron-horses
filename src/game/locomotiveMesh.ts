@@ -180,47 +180,52 @@ export function createLocomotiveVisual(
   const isClimber = genome.bodyStyle === 'climber';
 
   const envMap = textures?.envMap ?? null;
+  const metalNormal = textures?.metalNormal ?? null;
   const primaryMat = new THREE.MeshStandardMaterial({
     color: genome.primaryColor,
     map: isStreamliner ? null : (textures?.metalSteel ?? null),
+    normalMap: isStreamliner ? null : metalNormal,
+    normalScale: new THREE.Vector2(0.45, 0.45),
     envMap,
-    envMapIntensity: isStreamliner ? 0.95 : 0.65,
-    roughness: isStreamliner ? 0.22 : 0.44,
-    metalness: isStreamliner ? 0.55 : 0.42,
+    envMapIntensity: isStreamliner ? 1.15 : 0.78,
+    roughness: isStreamliner ? 0.18 : 0.42,
+    metalness: isStreamliner ? 0.62 : 0.45,
   });
   const secondaryMat = new THREE.MeshStandardMaterial({
     color: genome.secondaryColor,
     envMap,
-    envMapIntensity: 0.85,
-    roughness: 0.28,
-    metalness: 0.68,
+    envMapIntensity: 1.0,
+    roughness: 0.24,
+    metalness: 0.72,
   });
   const ironMat = new THREE.MeshStandardMaterial({
     color: '#202329',
     map: textures?.metalSteel ?? null,
+    normalMap: metalNormal,
+    normalScale: new THREE.Vector2(0.55, 0.55),
     envMap,
-    envMapIntensity: 0.55,
-    roughness: 0.52,
-    metalness: 0.68,
+    envMapIntensity: 0.65,
+    roughness: 0.48,
+    metalness: 0.72,
   });
   const brassMat = new THREE.MeshStandardMaterial({
-    color: '#d9a944',
+    color: '#e0b148',
     envMap,
-    envMapIntensity: 1.0,
-    roughness: 0.24,
-    metalness: 0.85,
+    envMapIntensity: 1.25,
+    roughness: 0.2,
+    metalness: 0.9,
   });
   const wheelMat = new THREE.MeshStandardMaterial({
     color: genome.wheelColor,
-    roughness: 0.42,
-    metalness: 0.45,
+    roughness: 0.38,
+    metalness: 0.48,
   });
   const steelRimMat = new THREE.MeshStandardMaterial({
-    color: '#cfd6df',
+    color: '#d4dbe4',
     envMap,
-    envMapIntensity: 0.9,
-    roughness: 0.26,
-    metalness: 0.86,
+    envMapIntensity: 1.05,
+    roughness: 0.22,
+    metalness: 0.9,
   });
   const coalMat = new THREE.MeshStandardMaterial({
     color: '#18181c',
@@ -229,8 +234,54 @@ export function createLocomotiveVisual(
   });
   const glowMat = new THREE.MeshStandardMaterial({
     color: '#fff6d1',
-    emissive: '#ffcf66',
-    emissiveIntensity: 1.8,
+    emissive: '#ffd573',
+    emissiveIntensity: 2.6,
+  });
+  const emberMat = new THREE.MeshStandardMaterial({
+    color: '#ff6a1a',
+    emissive: '#ff5200',
+    emissiveIntensity: 2.2,
+    roughness: 0.8,
+  });
+  const tailGlowMat = new THREE.MeshStandardMaterial({
+    color: '#ff3b2f',
+    emissive: '#ff1f14',
+    emissiveIntensity: 2.0,
+  });
+  const beamMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uColor: { value: new THREE.Color('#ffdf96') },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vViewNorm;
+      varying vec3 vViewDir;
+      void main() {
+        vUv = uv;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vViewNorm = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      varying vec2 vUv;
+      varying vec3 vViewNorm;
+      varying vec3 vViewDir;
+      void main() {
+        // vUv.y = 1.0 at lamp apex, 0.0 at open far end -> soft exponential axial fade
+        float axial = smoothstep(0.0, 0.92, vUv.y) * pow(vUv.y, 1.65);
+        // Soft fresnel edge feathering so cone silhouettes vanish completely
+        float edge = pow(abs(dot(normalize(vViewNorm), normalize(vViewDir))), 1.75);
+        float alpha = axial * edge * 0.24;
+        gl_FragColor = vec4(uColor, alpha);
+      }
+    `,
   });
   const glassMat = new THREE.MeshStandardMaterial({
     color: '#182433',
@@ -415,6 +466,12 @@ export function createLocomotiveVisual(
     lampLens.position.set(0, 2.8, doorFrontZ + 0.18);
     bodyGroup.add(lampLens);
 
+    // Soft fresnel-feathered volumetric headlamp glow (zero hard edges; catches HDR bloom!)
+    const lightCone = new THREE.Mesh(new THREE.ConeGeometry(0.68, 3.2, 16, 1, true), beamMat);
+    lightCone.rotation.x = -Math.PI / 2;
+    lightCone.position.set(0, 2.74, doorFrontZ + 1.72);
+    bodyGroup.add(lightCone);
+
     // Fluted Steam Dome + Sand Dome + Brass Steam Whistle Pipe
     const sandDome = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.4, 0.56, 14), primaryMat);
     sandDome.position.set(0, 2.84, boilerZ + 0.4 * L);
@@ -505,10 +562,13 @@ export function createLocomotiveVisual(
     cabLower.receiveShadow = true;
     bodyGroup.add(cabLower);
 
-    // Warm dark recessed cab interior
+    // Warm dark recessed cab interior + glowing ember firebox furnace grate!
     const cabInner = new THREE.Mesh(new THREE.BoxGeometry(1.88, 1.0, 1.72), darkCabInterior);
     cabInner.position.set(0, 2.62, cabZ);
     bodyGroup.add(cabInner);
+    const fireboxGrate = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.42, 0.16), emberMat);
+    fireboxGrate.position.set(0, 1.88, cabZ + 0.78);
+    bodyGroup.add(fireboxGrate);
 
     // Cab corner window pillars
     const pillarGeo = new THREE.BoxGeometry(0.18, 1.02, 0.18);
@@ -613,11 +673,14 @@ export function createLocomotiveVisual(
     tTrim.position.set(0, 2.22, -tLen * 0.5 - 0.32);
     tenderGroup.add(tTrim);
 
-    // Faceted coal heap inside tender bunker
+    // Faceted coal heap inside tender bunker + glowing rear ruby tail lantern!
     const coal = new THREE.Mesh(new THREE.DodecahedronGeometry(0.92, 1), coalMat);
     coal.scale.set(0.92, 0.54, tLen * 0.42);
     coal.position.set(0, 2.26, -tLen * 0.5 - 0.32);
     tenderGroup.add(coal);
+    const tailLamp = new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), tailGlowMat);
+    tailLamp.position.set(0, 1.92, -tLen - 0.36);
+    tenderGroup.add(tailLamp);
 
     // Tender bogie wheels
     const tWheelZs = isGiant ? [-0.85, -1.9, -tLen + 1.4, -tLen + 0.4] : [-0.92, -tLen + 0.42];

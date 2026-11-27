@@ -191,7 +191,11 @@ async function main() {
 
     const beforeCoal = await page1.evaluate(() => window.__IRON_HORSES__.getSnapshot());
     await page1.evaluate(() => window.__IRON_HORSES__.moveToCoalVein(true)); // Summit Apex Coal Vein!
-    await page1.waitForTimeout(350);
+    await page1.waitForFunction(
+      (prevCoal) => window.__IRON_HORSES__.getSnapshot().boilerCoal > prevCoal,
+      beforeCoal.boilerCoal,
+      { timeout: 6000, polling: 150 },
+    );
     const afterCoal = await page1.evaluate(() => window.__IRON_HORSES__.getSnapshot());
     assert(afterCoal.boilerCoal > beforeCoal.boilerCoal, 'Expected Summit Coal Vein to refill boilerCoal');
     assert(afterCoal.gold > beforeCoal.gold, 'Expected Summit Coal Vein gold bounty');
@@ -210,37 +214,57 @@ async function main() {
     results.push({ scenario: 'Ranch Gear Shop upgrade purchase', status: 'PASS' });
 
     // 5. 2-client WebSocket multiplayer sync + 12-wrangler Giant Leviathan capture
-    const ctx2 = await browser.newContext({ viewport: { width: 800, height: 500 } });
-    const page2 = await ctx2.newPage();
-    await page2.goto(`${BASE_URL}/?room=E2EROOM&name=FRIEND2`, { waitUntil: 'domcontentloaded' });
-    await page2.waitForFunction(
-      () => window.__IRON_HORSES__ && window.__IRON_HORSES__.getSnapshot().playerCount === 2,
-      null,
-      { timeout: 15000, polling: 200 },
-    );
-    await page1.waitForFunction(
-      () => window.__IRON_HORSES__ && window.__IRON_HORSES__.getSnapshot().playerCount === 2,
-      null,
-      { timeout: 5000, polling: 150 },
-    );
+    // Launch a dedicated second browser process for FRIEND2 (mirrors two real players & avoids SwiftShader single-GPU-process contention)
+    const browser2 = await chromium.launch({
+      ...(chromePath ? { executablePath: chromePath } : {}),
+      headless: true,
+      args: [
+        '--use-gl=angle',
+        '--use-angle=swiftshader',
+        '--enable-unsafe-swiftshader',
+        '--enable-webgl',
+        '--ignore-gpu-blocklist',
+        '--no-sandbox',
+      ],
+    });
+    try {
+      const ctx2 = await browser2.newContext({ viewport: { width: 800, height: 500 } });
+      const page2 = await ctx2.newPage();
+      page2.on('pageerror', (e) => errors.push(`P2: ${e.message}`));
+      page2.on('console', (m) => {
+        if (m.type() === 'error') errors.push(`P2 console: ${m.text()}`);
+      });
+      await page2.goto(`${BASE_URL}/?room=E2EROOM&name=FRIEND2`, { waitUntil: 'domcontentloaded' });
+      await page2.waitForFunction(
+        () => window.__IRON_HORSES__ && window.__IRON_HORSES__.getSnapshot().playerCount === 2,
+        null,
+        { timeout: 20000, polling: 200 },
+      );
+      await page1.waitForFunction(
+        () => window.__IRON_HORSES__ && window.__IRON_HORSES__.getSnapshot().playerCount === 2,
+        null,
+        { timeout: 8000, polling: 150 },
+      );
 
-    await page1.click('[data-warp="giants"]');
-    await page1.waitForTimeout(450);
-    await page1.keyboard.press('KeyP');
-    await page1.waitForTimeout(900);
-    const giantSnap = await page1.evaluate(() => window.__IRON_HORSES__.getSnapshot());
-    assert(
-      giantSnap.lasso.active && giantSnap.lasso.targetIsGiant && giantSnap.lasso.activeWranglers === 12,
-      '12-wrangler giant rodeo failed',
-    );
-    await maybeShot(page1, '06-giant-12-wranglers.png');
+      await page1.click('[data-warp="giants"]');
+      await page1.waitForTimeout(450);
+      await page1.keyboard.press('KeyP');
+      await page1.waitForTimeout(900);
+      const giantSnap = await page1.evaluate(() => window.__IRON_HORSES__.getSnapshot());
+      assert(
+        giantSnap.lasso.active && giantSnap.lasso.targetIsGiant && giantSnap.lasso.activeWranglers === 12,
+        '12-wrangler giant rodeo failed',
+      );
+      await maybeShot(page1, '06-giant-12-wranglers.png');
 
-    await page1.waitForFunction(
-      () => window.__IRON_HORSES__.getSnapshot().stable.some((s) => s.breed === 'giant'),
-      null,
-      { timeout: 20000, polling: 250 },
-    );
-    await ctx2.close();
+      await page1.waitForFunction(
+        () => window.__IRON_HORSES__.getSnapshot().stable.some((s) => s.breed === 'giant'),
+        null,
+        { timeout: 20000, polling: 250 },
+      );
+    } finally {
+      await browser2.close();
+    }
     results.push({ scenario: '2-client WebSocket sync & 12-wrangler Giant capture', status: 'PASS' });
 
     // 6. County Fair Derby

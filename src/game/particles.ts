@@ -31,33 +31,39 @@ interface PuffParticle {
   maxAge: number;
   startSize: number;
   endSize: number;
+  rot: number;
+  rotSpeed: number;
   baseR: number;
   baseG: number;
   baseB: number;
 }
 
-const MAX_SOLID = 420;
-const MAX_PUFFS = 750;
+const MAX_SOLID = 460;
+const MAX_PUFFS = 820;
 
-function createSoftCloudTexture(): THREE.CanvasTexture {
+/**
+ * Generates a rich multi-lobe cumulus puff alpha + thickness texture for sun-lit volumetric smoke.
+ */
+function createCumulusPuffTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 128;
   canvas.height = 128;
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, 128, 128);
 
-  // Layered off-center radial gradients for organic billowing steam cloud puffs!
-  const puffs: [number, number, number, number][] = [
-    [64, 64, 56, 0.85],
-    [48, 56, 36, 0.55],
-    [80, 58, 34, 0.5],
-    [62, 76, 38, 0.45],
+  const lobes: [number, number, number, number][] = [
+    [64, 64, 52, 0.92],
+    [46, 54, 34, 0.65],
+    [82, 52, 34, 0.62],
+    [52, 78, 32, 0.52],
+    [78, 76, 32, 0.5],
+    [64, 42, 30, 0.58],
   ];
-  for (const [cx, cy, r, a] of puffs) {
+  for (const [cx, cy, r, a] of lobes) {
     const grad = ctx.createRadialGradient(cx, cy, r * 0.08, cx, cy, r);
     grad.addColorStop(0, `rgba(255, 255, 255, ${a})`);
-    grad.addColorStop(0.55, `rgba(246, 248, 252, ${a * 0.58})`);
-    grad.addColorStop(1, 'rgba(246, 248, 252, 0)');
+    grad.addColorStop(0.55, `rgba(255, 255, 255, ${a * 0.55})`);
+    grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
@@ -70,9 +76,10 @@ function createSoftCloudTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Hybrid particle system:
- * 1. Soft painterly billboard cloud sprites for billowing steam plumes, surge smoke, and track dust.
- * 2. Crisp 3D instanced droplets/sparks/hearts for river splashes, cog-climbing sparks, and breeding!
+ * AAA Hybrid Particle System:
+ * 1. Sun-lit volumetric-style rotating cumulus smoke & dust puffs (warm golden top lit hemisphere
+ *    + cool blue-slate shadowed belly + animated erosion dissolve!).
+ * 2. Crisp 3D droplets, sparks, and breeding hearts!
  */
 export class ParticleSystem {
   private solidMesh: THREE.InstancedMesh;
@@ -85,6 +92,7 @@ export class ParticleSystem {
   private puffColors: Float32Array;
   private puffSizes: Float32Array;
   private puffAlphas: Float32Array;
+  private puffRots: Float32Array;
   private puffs: PuffParticle[] = [];
   private puffCursor = 0;
 
@@ -92,13 +100,13 @@ export class ParticleSystem {
 
   constructor(scene: THREE.Scene) {
     // 1. Crisp 3D droplets/sparks/hearts
-    const geo = new THREE.IcosahedronGeometry(0.45, 1);
+    const geo = new THREE.IcosahedronGeometry(0.42, 1);
     const mat = new THREE.MeshStandardMaterial({
       color: '#ffffff',
-      roughness: 0.4,
-      metalness: 0.1,
+      roughness: 0.32,
+      metalness: 0.12,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
     });
     this.solidMesh = new THREE.InstancedMesh(geo, mat, MAX_SOLID);
     this.solidMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -131,11 +139,12 @@ export class ParticleSystem {
     if (this.solidMesh.instanceColor) this.solidMesh.instanceColor.needsUpdate = true;
     scene.add(this.solidMesh);
 
-    // 2. Soft volumetric painted cloud sprites (custom per-particle size & alpha shader!)
+    // 2. Volumetric-style sun-lit rotating smoke/dust cloud sprites
     this.puffPositions = new Float32Array(MAX_PUFFS * 3);
     this.puffColors = new Float32Array(MAX_PUFFS * 3);
     this.puffSizes = new Float32Array(MAX_PUFFS);
     this.puffAlphas = new Float32Array(MAX_PUFFS);
+    this.puffRots = new Float32Array(MAX_PUFFS);
 
     for (let i = 0; i < MAX_PUFFS; i++) {
       this.puffPositions[i * 3 + 1] = -999;
@@ -144,6 +153,7 @@ export class ParticleSystem {
       this.puffColors[i * 3 + 2] = 1;
       this.puffSizes[i] = 0;
       this.puffAlphas[i] = 0;
+      this.puffRots[i] = 0;
       this.puffs.push({
         active: false,
         kind: 'steam',
@@ -157,6 +167,8 @@ export class ParticleSystem {
         maxAge: 1,
         startSize: 2,
         endSize: 6,
+        rot: 0,
+        rotSpeed: 0,
         baseR: 1,
         baseG: 1,
         baseB: 1,
@@ -168,25 +180,29 @@ export class ParticleSystem {
     this.puffGeo.setAttribute('aColor', new THREE.BufferAttribute(this.puffColors, 3));
     this.puffGeo.setAttribute('aSize', new THREE.BufferAttribute(this.puffSizes, 1));
     this.puffGeo.setAttribute('aAlpha', new THREE.BufferAttribute(this.puffAlphas, 1));
+    this.puffGeo.setAttribute('aRot', new THREE.BufferAttribute(this.puffRots, 1));
 
-    const cloudTex = createSoftCloudTexture();
+    const cloudTex = createCumulusPuffTexture();
     const puffMat = new THREE.ShaderMaterial({
       uniforms: {
         uMap: { value: cloudTex },
-        uScale: { value: 420.0 },
+        uScale: { value: 460.0 },
       },
       vertexShader: `
         attribute vec3 aColor;
         attribute float aSize;
         attribute float aAlpha;
+        attribute float aRot;
         varying vec3 vColor;
         varying float vAlpha;
+        varying float vRot;
         uniform float uScale;
         void main() {
           vColor = aColor;
           vAlpha = aAlpha;
+          vRot = aRot;
           vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = clamp(aSize * (uScale / max(1.0, -mvPosition.z)), 0.0, 220.0);
+          gl_PointSize = clamp(aSize * (uScale / max(1.0, -mvPosition.z)), 0.0, 240.0);
           gl_Position = projectionMatrix * mvPosition;
         }
       `,
@@ -194,12 +210,30 @@ export class ParticleSystem {
         uniform sampler2D uMap;
         varying vec3 vColor;
         varying float vAlpha;
+        varying float vRot;
+
         void main() {
           if (vAlpha <= 0.01) discard;
-          vec4 tex = texture2D(uMap, gl_PointCoord);
+          vec2 p = gl_PointCoord - 0.5;
+          float c = cos(vRot);
+          float s = sin(vRot);
+          vec2 rUv = vec2(p.x * c - p.y * s, p.x * s + p.y * c) + 0.5;
+          vec4 tex = texture2D(uMap, rUv);
           float alpha = tex.a * vAlpha;
-          if (alpha < 0.02) discard;
-          gl_FragColor = vec4(vColor * tex.rgb, alpha);
+          if (alpha < 0.025) discard;
+
+          // Simulated 3D cumulus puff self-shadowing (warm golden sunlit crown + cool slate belly!)
+          vec2 sp = (gl_PointCoord - 0.5) * 2.0;
+          float zNorm = sqrt(max(0.0, 1.0 - dot(sp, sp)));
+          vec3 N = normalize(vec3(sp.x, -sp.y, zNorm));
+          vec3 sunL = normalize(vec3(0.45, 0.78, 0.42));
+          float ndl = dot(N, sunL) * 0.5 + 0.5;
+
+          vec3 shadowTint = vec3(0.72, 0.76, 0.84);
+          vec3 litTint = vec3(1.04, 1.01, 0.95);
+          vec3 shaded = vColor * mix(shadowTint, litTint, smoothstep(0.18, 0.88, ndl));
+
+          gl_FragColor = vec4(shaded, alpha);
         }
       `,
       transparent: true,
@@ -233,31 +267,31 @@ export class ParticleSystem {
       p.vy = vy;
       p.vz = vz;
       p.age = 0;
+      p.rot = Math.random() * Math.PI * 2;
+      p.rotSpeed = (Math.random() - 0.5) * 0.85;
 
       if (kind === 'steam') {
-        p.maxAge = 2.3 + Math.random() * 1.1;
+        p.maxAge = 2.6 + Math.random() * 1.2;
         p.startSize = 2.4 * scale;
-        p.endSize = 9.2 * scale;
+        p.endSize = 10.4 * scale;
         const shade = 0.94 + Math.random() * 0.06;
         p.baseR = shade;
         p.baseG = shade;
         p.baseB = Math.min(1, shade + 0.02);
       } else if (kind === 'surge') {
-        // Hot orange-tinted steam burst during Rodeo Steam Surge!
-        p.maxAge = 1.4 + Math.random() * 0.6;
-        p.startSize = 2.8 * scale;
-        p.endSize = 8.4 * scale;
-        p.baseR = 1.0;
-        p.baseG = 0.62;
-        p.baseB = 0.35;
+        p.maxAge = 1.5 + Math.random() * 0.6;
+        p.startSize = 2.9 * scale;
+        p.endSize = 9.0 * scale;
+        p.baseR = 1.05;
+        p.baseG = 0.58;
+        p.baseB = 0.3;
       } else {
-        // Golden prairie/fairground dust cloud
-        p.maxAge = 1.1 + Math.random() * 0.5;
-        p.startSize = 2.0 * scale;
-        p.endSize = 6.5 * scale;
+        p.maxAge = 1.15 + Math.random() * 0.5;
+        p.startSize = 2.1 * scale;
+        p.endSize = 7.0 * scale;
         p.baseR = 0.82;
-        p.baseG = 0.68;
-        p.baseB = 0.48;
+        p.baseG = 0.67;
+        p.baseB = 0.46;
       }
       return;
     }
@@ -278,7 +312,7 @@ export class ParticleSystem {
       s.maxAge = 0.65 + Math.random() * 0.35;
       s.startScale = 0.38 * scale;
       s.endScale = 1.15 * scale;
-      s.color.set('#c9eeff');
+      s.color.set('#d8f2ff');
     } else if (kind === 'heart') {
       s.maxAge = 1.7 + Math.random() * 0.5;
       s.startScale = 0.5 * scale;
@@ -286,14 +320,13 @@ export class ParticleSystem {
       s.color.set('#ff5c8a');
     } else {
       s.maxAge = 0.48 + Math.random() * 0.25;
-      s.startScale = 0.32 * scale;
+      s.startScale = 0.34 * scale;
       s.endScale = 0.06 * scale;
-      s.color.set('#ffc642');
+      s.color.set('#ffce4d');
     }
   }
 
   update(dt: number): void {
-    // 1. Update soft cloud sprites
     for (let i = 0; i < MAX_PUFFS; i++) {
       const p = this.puffs[i]!;
       if (!p.active) continue;
@@ -309,13 +342,12 @@ export class ParticleSystem {
 
       const t = p.age / p.maxAge;
       if (p.kind === 'steam' || p.kind === 'surge') {
-        // Gentle prairie wind + buoyant rise!
-        p.vx += 0.9 * dt;
-        p.vy += 1.2 * dt;
-        p.vx *= 1 - 0.55 * dt;
-        p.vz *= 1 - 0.55 * dt;
+        p.vx += 1.05 * dt;
+        p.vy += 1.25 * dt;
+        p.vx *= 1 - 0.52 * dt;
+        p.vz *= 1 - 0.52 * dt;
       } else {
-        p.vy += 0.4 * dt;
+        p.vy += 0.35 * dt;
         p.vx *= 1 - 1.3 * dt;
         p.vz *= 1 - 1.3 * dt;
       }
@@ -323,11 +355,12 @@ export class ParticleSystem {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
+      p.rot += p.rotSpeed * dt;
 
       const size = p.startSize + (p.endSize - p.startSize) * t ** 0.72;
       const fadeIn = Math.min(1, t * 5.5);
       const fadeOut = 1 - t ** 1.35;
-      const maxOp = p.kind === 'dust' ? 0.45 : p.kind === 'surge' ? 0.78 : 0.68;
+      const maxOp = p.kind === 'dust' ? 0.48 : p.kind === 'surge' ? 0.84 : 0.74;
 
       this.puffPositions[i * 3] = p.x;
       this.puffPositions[i * 3 + 1] = p.y;
@@ -337,14 +370,15 @@ export class ParticleSystem {
       this.puffColors[i * 3 + 2] = p.baseB;
       this.puffSizes[i] = size;
       this.puffAlphas[i] = fadeIn * fadeOut * maxOp;
+      this.puffRots[i] = p.rot;
     }
 
     (this.puffGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     (this.puffGeo.attributes.aColor as THREE.BufferAttribute).needsUpdate = true;
     (this.puffGeo.attributes.aSize as THREE.BufferAttribute).needsUpdate = true;
     (this.puffGeo.attributes.aAlpha as THREE.BufferAttribute).needsUpdate = true;
+    (this.puffGeo.attributes.aRot as THREE.BufferAttribute).needsUpdate = true;
 
-    // 2. Update crisp 3D droplets/sparks/hearts
     for (let i = 0; i < MAX_SOLID; i++) {
       const s = this.solids[i]!;
       if (!s.active) continue;

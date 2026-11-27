@@ -67,6 +67,8 @@ export class FrontierHud {
   private elLassoHintBtn!: HTMLElement;
   private elFairRaceBtn!: HTMLElement;
   private elCorralBtn!: HTMLElement;
+  private elQualityBtn!: HTMLElement;
+  private elMusicBtn!: HTMLElement;
   private elSpaceLegend!: HTMLElement;
 
   private elModalBackdrop!: HTMLElement;
@@ -168,6 +170,8 @@ export class FrontierHud {
           <button class="hud-btn" data-action="lasso-hint" id="hud-lasso-hint-btn">🪢 Hold/Tap [SPACE] to Lasso</button>
           <button class="hud-btn primary" data-action="start-race" id="hud-fair-race-btn" hidden>🏁 Start County Fair Race [R]</button>
           <button class="hud-btn primary" data-open-modal="breed" id="hud-corral-btn" hidden>🧬 Open Breeding Corral [B]</button>
+          <button class="hud-btn" data-action="quality" id="hud-quality-btn" title="Cycle Graphics Quality [G]">✨ ULTRA</button>
+          <button class="hud-btn" data-action="music" id="hud-music-btn" title="Toggle Frontier Soundtrack [M]">🎵 MUSIC</button>
         </div>
 
         <div class="hud-card controls-legend">
@@ -177,6 +181,7 @@ export class FrontierHud {
           <span><span class="kbd">P</span>12-Posse</span>
           <span><span class="kbd">B</span>Ranch</span>
           <span><span class="kbd">C</span>Cam</span>
+          <span><span class="kbd">G</span>GFX</span>
         </div>
       </div>
 
@@ -240,6 +245,8 @@ export class FrontierHud {
     this.elLassoHintBtn = q('hud-lasso-hint-btn');
     this.elFairRaceBtn = q('hud-fair-race-btn');
     this.elCorralBtn = q('hud-corral-btn');
+    this.elQualityBtn = q('hud-quality-btn');
+    this.elMusicBtn = q('hud-music-btn');
     this.elSpaceLegend = q('hud-space-legend');
 
     this.elModalBackdrop = q('hud-modal-backdrop');
@@ -308,6 +315,11 @@ export class FrontierHud {
       this.engine.audio.playBell();
     } else if (action === 'camera') {
       this.engine.cycleCameraMode();
+    } else if (action === 'quality') {
+      this.engine.cycleQualityTier();
+    } else if (action === 'music') {
+      this.engine.audio.setMusicEnabled(!this.engine.audio.isMusicEnabled());
+      this.engine.showToast(`Frontier Soundtrack: ${this.engine.audio.isMusicEnabled() ? 'ON' : 'OFF'}`);
     } else if (action === 'mute') {
       this.engine.audio.setMuted(!this.engine.audio.isMuted());
     } else if (action === 'rally-posse') {
@@ -500,6 +512,8 @@ export class FrontierHud {
     this.elLassoHintBtn.hidden = snap.mode === 'mounted';
     this.elFairRaceBtn.hidden = !(snap.nearFair && !snap.race.active);
     this.elCorralBtn.hidden = !snap.nearCorral;
+    this.elQualityBtn.textContent = `✨ ${snap.qualityTier.toUpperCase()}`;
+    this.elMusicBtn.textContent = snap.musicEnabled ? '🎵 MUSIC' : '🎵 OFF';
     this.elSpaceLegend.textContent = snap.mode === 'mounted' ? 'Whistle Boost' : 'Lasso & Cinch';
 
     if (this.activeModal) {

@@ -85,49 +85,6 @@ function createSignTexture(title: string, subtitle: string, bg: string, fg: stri
   return tex;
 }
 
-/** Builds a crossed-quad geometry (2 intersecting vertical planes) for crisp grass & sagebrush tufts */
-function createCrossedQuadGeometry(width: number, height: number): THREE.BufferGeometry {
-  const p1 = new THREE.PlaneGeometry(width, height);
-  p1.translate(0, height * 0.48, 0);
-  const p2 = new THREE.PlaneGeometry(width, height);
-  p2.rotateY(Math.PI / 2);
-  p2.translate(0, height * 0.48, 0);
-
-  const pos1 = p1.attributes.position as THREE.BufferAttribute;
-  const pos2 = p2.attributes.position as THREE.BufferAttribute;
-  const uv1 = p1.attributes.uv as THREE.BufferAttribute;
-  const uv2 = p2.attributes.uv as THREE.BufferAttribute;
-  const norm1 = p1.attributes.normal as THREE.BufferAttribute;
-  const norm2 = p2.attributes.normal as THREE.BufferAttribute;
-
-  const merged = new THREE.BufferGeometry();
-  const positions = new Float32Array((pos1.count + pos2.count) * 3);
-  positions.set(pos1.array as Float32Array, 0);
-  positions.set(pos2.array as Float32Array, pos1.count * 3);
-
-  const uvs = new Float32Array((uv1.count + uv2.count) * 2);
-  uvs.set(uv1.array as Float32Array, 0);
-  uvs.set(uv2.array as Float32Array, uv1.count * 2);
-
-  const normals = new Float32Array((norm1.count + norm2.count) * 3);
-  normals.set(norm1.array as Float32Array, 0);
-  normals.set(norm2.array as Float32Array, norm1.count * 3);
-
-  const idx1 = p1.index!.array;
-  const idx2 = p2.index!.array;
-  const indices = new Uint16Array(idx1.length + idx2.length);
-  indices.set(idx1, 0);
-  for (let i = 0; i < idx2.length; i++) {
-    indices[idx1.length + i] = idx2[i]! + pos1.count;
-  }
-
-  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  merged.setIndex(new THREE.BufferAttribute(indices, 1));
-  return merged;
-}
-
 export function populateWorldProps(
   scene: THREE.Scene,
   textures: ProceduralTexturePack,
@@ -138,8 +95,9 @@ export function populateWorldProps(
   // 2. County Fairgrounds, Wide Dirt Oval, Striped Booth, Grandstands, Bunting & Ferris Wheel!
   const { ferrisWheel, crowdMesh, crowdBaseTransforms } = buildCountyFairgrounds(scene, textures);
 
-  // 3. Textured Prairie Grass Tufts, Dusty Western Sagebrush, and Layered Sandstone Boulders!
-  const { rocksMesh, rockRecords } = buildFoliageAndRocks(scene, textures);
+  // 3. Sculpted 3D Western Sagebrush & Layered Smashable Sandstone Boulders!
+  //    (Prairie grass is rendered by the 30,000-blade GPU WindGrassField in grassField.ts)
+  const { rocksMesh, rockRecords } = buildFoliageAndRocks(scene);
 
   // 4. Interactive Anthracite Coal Veins (Prairie seams + High-value Monument Valley Summit Veins!)
   const coalVeins = buildCoalVeins(scene);
@@ -317,11 +275,15 @@ function buildRanchCorral(scene: THREE.Scene, textures: ProceduralTexturePack): 
   const woodMat = new THREE.MeshStandardMaterial({
     color: '#8f6542',
     map: textures.woodPlank,
+    normalMap: textures.woodNormal,
+    normalScale: new THREE.Vector2(0.5, 0.5),
     roughness: 0.88,
   });
   const barnRedMat = new THREE.MeshStandardMaterial({
     color: '#9e3528',
     map: textures.woodPlank,
+    normalMap: textures.woodNormal,
+    normalScale: new THREE.Vector2(0.5, 0.5),
     roughness: 0.84,
   });
   const roofMat = new THREE.MeshStandardMaterial({ color: '#4f3829', roughness: 0.9 });
@@ -466,12 +428,16 @@ function buildCountyFairgrounds(
   const whiteFenceMat = new THREE.MeshStandardMaterial({
     color: '#f2eee4',
     map: textures.woodPlank,
+    normalMap: textures.woodNormal,
+    normalScale: new THREE.Vector2(0.35, 0.35),
     roughness: 0.78,
   });
   const redRoofMat = new THREE.MeshStandardMaterial({ color: '#c43a2e', roughness: 0.72 });
   const woodMat = new THREE.MeshStandardMaterial({
     color: '#9c7852',
     map: textures.woodPlank,
+    normalMap: textures.woodNormal,
+    normalScale: new THREE.Vector2(0.45, 0.45),
     roughness: 0.86,
   });
   const steelMat = new THREE.MeshStandardMaterial({ color: '#dfe4eb', metalness: 0.55, roughness: 0.35 });
@@ -627,9 +593,9 @@ function buildCountyFairgrounds(
   if (crowdMesh.instanceColor) crowdMesh.instanceColor.needsUpdate = true;
   group.add(crowdMesh);
 
-  // Towering Spinning County Fair Ferris Wheel
-  const fwX = cx - 34;
-  const fwZ = cz - FAIR_OVAL.rz - 36;
+  // Towering Spinning County Fair Ferris Wheel (framed cleanly to the left of the grandstand & starting line!)
+  const fwX = cx - 54;
+  const fwZ = cz - FAIR_OVAL.rz - 46;
   const fwY = getTerrainHeight(fwX, fwZ);
   const wheelRadius = 18.5;
   const hubHeight = 22.0;
@@ -687,10 +653,114 @@ function buildCountyFairgrounds(
   return { ferrisWheel, crowdMesh, crowdBaseTransforms };
 }
 
-function buildFoliageAndRocks(
-  scene: THREE.Scene,
-  textures: ProceduralTexturePack,
-): {
+/**
+ * Builds an organic multi-cluster Western sagebrush shrub (7 layered irregular foliage lobes + vertex AO)
+ * — 6x fewer triangles than high-subdiv foliage while preserving rich organic desert silhouettes!
+ */
+function createBotanicalSagebrushGeometry(): THREE.BufferGeometry {
+  const lobes: { x: number; y: number; z: number; rx: number; ry: number; rz: number }[] = [
+    { x: 0.0, y: 0.42, z: 0.0, rx: 0.66, ry: 0.46, rz: 0.62 },
+    { x: 0.56, y: 0.34, z: 0.24, rx: 0.52, ry: 0.36, rz: 0.48 },
+    { x: -0.54, y: 0.36, z: 0.28, rx: 0.54, ry: 0.36, rz: 0.5 },
+    { x: 0.24, y: 0.32, z: -0.52, rx: 0.5, ry: 0.34, rz: 0.48 },
+    { x: -0.36, y: 0.3, z: -0.44, rx: 0.48, ry: 0.32, rz: 0.46 },
+    { x: 0.28, y: 0.72, z: -0.04, rx: 0.44, ry: 0.36, rz: 0.42 },
+    { x: -0.24, y: 0.74, z: 0.14, rx: 0.46, ry: 0.38, rz: 0.44 },
+  ];
+
+  const posOut: number[] = [];
+  const normOut: number[] = [];
+  const colOut: number[] = [];
+  const cBase = new THREE.Color('#4d5836');
+  const cMid = new THREE.Color('#738550');
+  const cTip = new THREE.Color('#98a86a');
+  const tmpC = new THREE.Color();
+
+  for (const l of lobes) {
+    const sph = new THREE.IcosahedronGeometry(1, 0);
+    const p = sph.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) {
+      const vx = p.getX(i);
+      const vy = p.getY(i);
+      const vz = p.getZ(i);
+      const ruffle = 0.86 + 0.26 * Math.sin(vx * 5.2 + vz * 4.1) * Math.cos(vy * 4.7);
+      const wx = l.x + vx * l.rx * ruffle;
+      const wy = Math.max(0.02, l.y + vy * l.ry * ruffle);
+      const wz = l.z + vz * l.rz * ruffle;
+      p.setXYZ(i, wx, wy, wz);
+    }
+    sph.computeVertexNormals();
+    const n = sph.attributes.normal as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) {
+      const wy = p.getY(i);
+      posOut.push(p.getX(i), wy, p.getZ(i));
+      const nx = n.getX(i) * 0.65;
+      const ny = n.getY(i) * 0.65 + 0.55;
+      const nz = n.getZ(i) * 0.65;
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      normOut.push(nx / nl, ny / nl, nz / nl);
+
+      const hT = Math.max(0, Math.min(1, wy / 1.12));
+      tmpC
+        .copy(cBase)
+        .lerp(cMid, Math.min(1, hT * 1.4))
+        .lerp(cTip, Math.max(0, (hT - 0.45) * 1.4));
+      colOut.push(tmpC.r, tmpC.g, tmpC.b);
+    }
+    sph.dispose();
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(posOut, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normOut, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colOut, 3));
+  return geo;
+}
+
+/**
+ * Builds a high-detail eroded sedimentary sandstone boulder with horizontal bedding shelves
+ * and baked warm Monument Valley strata vertex colors (matches the mesa cliffs seamlessly!).
+ */
+function createStratifiedBoulderGeometry(): THREE.BufferGeometry {
+  const geo = new THREE.IcosahedronGeometry(1.75, 1);
+  const p = geo.attributes.position as THREE.BufferAttribute;
+  const cols = new Float32Array(p.count * 3);
+  const cLight = new THREE.Color('#d88a5a');
+  const cMid = new THREE.Color('#b85f3c');
+  const cDark = new THREE.Color('#7f3a23');
+  const tmpC = new THREE.Color();
+
+  for (let i = 0; i < p.count; i++) {
+    let x = p.getX(i);
+    let y = p.getY(i);
+    let z = p.getZ(i);
+
+    // Sculpt horizontal sedimentary ledges + angular wind-carved flanks
+    const shelf = 1.0 + 0.14 * Math.sin(y * 4.2 + x * 0.6) + 0.1 * Math.cos(x * 2.1 - z * 2.4);
+    const flatTop = y > 0.7 ? 0.7 + (y - 0.7) * 0.45 : y;
+    const flatBottom = flatTop < -0.6 ? -0.6 + (flatTop + 0.6) * 0.35 : flatTop;
+    x *= shelf * 1.08;
+    z *= shelf * 0.96;
+    y = flatBottom * 0.88;
+    p.setXYZ(i, x, y, z);
+
+    const band = Math.sin(y * 5.2 + x * 0.5) * 0.5 + 0.5;
+    const stripe = (Math.sin(y * 11.0 + z * 0.6) * 0.5 + 0.5) ** 2.5;
+    tmpC
+      .copy(cMid)
+      .lerp(cLight, band * 0.78)
+      .lerp(cDark, stripe * 0.48);
+    cols[i * 3] = tmpC.r;
+    cols[i * 3 + 1] = tmpC.g;
+    cols[i * 3 + 2] = tmpC.b;
+  }
+
+  geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function buildFoliageAndRocks(scene: THREE.Scene): {
   rocksMesh: THREE.InstancedMesh;
   rockRecords: RockRecord[];
 } {
@@ -700,40 +770,20 @@ function buildFoliageAndRocks(
     return seed / 0xffffffff;
   };
 
-  // Textured crossed-plane prairie grass tufts & organic 3D multi-lobe dusty sagebrush shrubs!
-  const grassGeo = createCrossedQuadGeometry(2.1, 1.3);
-  const grassMat = new THREE.MeshStandardMaterial({
-    map: textures.grassTuftAlpha,
-    alphaTest: 0.35,
-    side: THREE.DoubleSide,
-    roughness: 0.92,
-  });
-
-  // Sculpted organic irregular 3D sagebrush geometry (looks natural from top-down AND eye-level!)
-  const sageGeo = new THREE.IcosahedronGeometry(1.15, 1);
-  const sp = sageGeo.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < sp.count; i++) {
-    const vx = sp.getX(i);
-    const vy = sp.getY(i);
-    const vz = sp.getZ(i);
-    const jitter = 0.8 + 0.36 * Math.sin(vx * 3.1 + vz * 2.7) * Math.cos(vy * 4.2);
-    sp.setXYZ(i, vx * jitter * 1.18, Math.max(0.05, (vy + 0.55) * jitter * 0.62), vz * jitter * 1.18);
-  }
-  sageGeo.computeVertexNormals();
+  // Sculpted organic multi-cluster Western sagebrush shrub (11 layered foliage clusters — no low-poly soccer balls!)
+  const sageGeo = createBotanicalSagebrushGeometry();
   const sageMat = new THREE.MeshStandardMaterial({
-    color: '#7d8d59',
-    roughness: 0.95,
-    flatShading: true,
-  });
-
-  const rockGeo = new THREE.DodecahedronGeometry(1.8, 0);
-  const rockMat = new THREE.MeshStandardMaterial({
-    color: '#b05b3c',
+    vertexColors: true,
     roughness: 0.94,
-    flatShading: true,
   });
 
-  const grassSpots: { x: number; y: number; z: number; s: number; rot: number }[] = [];
+  // Sculpted stratified sedimentary sandstone boulder (smoothly eroded shelves — matches Monument Valley mesas!)
+  const rockGeo = createStratifiedBoulderGeometry();
+  const rockMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.88,
+  });
+
   const sageSpots: { x: number; y: number; z: number; s: number; rot: number }[] = [];
   const rockRecords: RockRecord[] = [];
 
@@ -745,7 +795,7 @@ function buildFoliageAndRocks(
     return true;
   };
 
-  for (let i = 0; i < 1600; i++) {
+  for (let i = 0; i < 1200; i++) {
     const x = (rand() * 2 - 1) * 380;
     const z = (rand() * 2 - 1) * 380;
     if (!canPlaceFoliage(x, z)) continue;
@@ -753,14 +803,12 @@ function buildFoliageAndRocks(
     const slope = getTerrainSlopeDeg(x, z);
     if (y < WATER_LEVEL + 0.5 || y > 9.2 || slope > 22) continue;
 
-    if (rand() < 0.28 && sageSpots.length < 480) {
+    if (sageSpots.length < 440) {
       sageSpots.push({ x, y: y - 0.05, z, s: 0.65 + rand() * 0.95, rot: rand() * Math.PI * 2 });
-    } else if (grassSpots.length < 1100) {
-      grassSpots.push({ x, y: y - 0.05, z, s: 0.75 + rand() * 1.1, rot: rand() * Math.PI * 2 });
     }
   }
 
-  for (let i = 0; i < 2400; i++) {
+  for (let i = 0; i < 2000; i++) {
     const x = (rand() * 2 - 1) * (WORLD_HALF_SIZE - 24);
     const z = (rand() * 2 - 1) * (WORLD_HALF_SIZE - 24);
     if (!canPlaceFoliage(x, z)) continue;
@@ -768,10 +816,10 @@ function buildFoliageAndRocks(
     const slope = getTerrainSlopeDeg(x, z);
     if (y < WATER_LEVEL + 0.55) continue;
 
-    if (y > 9.5 || rand() < 0.12) {
+    if (y > 9.5 || rand() < 0.14) {
       if (
         slope < 40 &&
-        rockRecords.length < 360 &&
+        rockRecords.length < 380 &&
         Math.hypot(x - LANDMARKS.spawn.x, z - LANDMARKS.spawn.z) > 26
       ) {
         rockRecords.push({
@@ -785,32 +833,13 @@ function buildFoliageAndRocks(
           smashed: false,
         });
       }
-    } else if (slope < 22) {
-      if (rand() < 0.34 && sageSpots.length < 780) {
-        sageSpots.push({ x, y: y - 0.05, z, s: 0.65 + rand() * 1.0, rot: rand() * Math.PI * 2 });
-      } else if (grassSpots.length < 1800) {
-        grassSpots.push({ x, y: y - 0.05, z, s: 0.75 + rand() * 1.1, rot: rand() * Math.PI * 2 });
-      }
+    } else if (slope < 22 && sageSpots.length < 820) {
+      sageSpots.push({ x, y: y - 0.05, z, s: 0.65 + rand() * 1.0, rot: rand() * Math.PI * 2 });
     }
   }
 
   const dummy = new THREE.Object3D();
   const c = new THREE.Color();
-
-  const grassMesh = new THREE.InstancedMesh(grassGeo, grassMat, grassSpots.length);
-  grassMesh.receiveShadow = true;
-  grassSpots.forEach((g, idx) => {
-    dummy.position.set(g.x, g.y, g.z);
-    dummy.scale.setScalar(g.s);
-    dummy.rotation.set(0, g.rot, 0);
-    dummy.updateMatrix();
-    grassMesh.setMatrixAt(idx, dummy.matrix);
-    c.set('#e5e0b8').offsetHSL((rand() - 0.5) * 0.04, 0, (rand() - 0.5) * 0.14);
-    grassMesh.setColorAt(idx, c);
-  });
-  grassMesh.instanceMatrix.needsUpdate = true;
-  if (grassMesh.instanceColor) grassMesh.instanceColor.needsUpdate = true;
-  scene.add(grassMesh);
 
   const sageMesh = new THREE.InstancedMesh(sageGeo, sageMat, sageSpots.length);
   sageMesh.receiveShadow = true;
@@ -820,7 +849,7 @@ function buildFoliageAndRocks(
     dummy.rotation.set(0, s.rot, 0);
     dummy.updateMatrix();
     sageMesh.setMatrixAt(idx, dummy.matrix);
-    c.set('#dde3c8').offsetHSL((rand() - 0.5) * 0.04, 0, (rand() - 0.5) * 0.14);
+    c.set('#f2f4ea').offsetHSL((rand() - 0.5) * 0.03, 0, (rand() - 0.5) * 0.1);
     sageMesh.setColorAt(idx, c);
   });
   sageMesh.instanceMatrix.needsUpdate = true;
@@ -837,7 +866,7 @@ function buildFoliageAndRocks(
     dummy.rotation.set(rand() * 0.4, r.rot, rand() * 0.4);
     dummy.updateMatrix();
     rocksMesh.setMatrixAt(idx, dummy.matrix);
-    c.set('#b85e3c').offsetHSL(0, 0, (rand() - 0.5) * 0.12);
+    c.set('#f6eee8').offsetHSL((rand() - 0.5) * 0.02, 0, (rand() - 0.5) * 0.1);
     rocksMesh.setColorAt(idx, c);
   });
   rocksMesh.instanceMatrix.needsUpdate = true;

@@ -13,9 +13,12 @@ import {
 import { SteamAudioEngine } from './audio';
 import { type CowboyVisual, createCowboyVisual } from './cowboyMesh';
 import { buildFrontierEnvironment, type EnvironmentHandles } from './environment';
+import { createWindGrassField, type WindGrassHandles } from './grassField';
 import { createLocomotiveVisual, type LocomotiveVisual } from './locomotiveMesh';
 import { FrontierNetClient } from './netClient';
 import { ParticleSystem } from './particles';
+import { createPostPipeline, type PostPipeline } from './postprocessing';
+import { detectInitialQuality, QUALITY_PRESETS, type QualityPreset, type QualityTier } from './quality';
 import {
   createTerrainMesh,
   FAIR_OVAL,
@@ -29,6 +32,7 @@ import {
   WORLD_HALF_SIZE,
 } from './terrain';
 import { createProceduralTextures, type ProceduralTexturePack } from './textures';
+import { WheelTrackTrail } from './tracks';
 import { type AnimatedWorldHandles, populateWorldProps } from './worldProps';
 
 export type CameraMode = 'auto' | 'topdown' | 'follow' | 'cinematic';
@@ -160,6 +164,7 @@ export interface HudSnapshot {
   toastText: string | null;
   muted: boolean;
   musicEnabled: boolean;
+  qualityTier: QualityTier;
   coords: { x: number; z: number };
   wildCounts: { classic: number; climber: number; streamliner: number; giant: number };
   coalVeinsAvailable: number;
@@ -202,8 +207,12 @@ export class IronHorsesEngine {
   private camera: THREE.PerspectiveCamera;
   private sunLight: THREE.DirectionalLight;
   private sunOffset = new THREE.Vector3(115, 130, 82);
+  private quality: QualityPreset;
   private textures: ProceduralTexturePack;
   private env: EnvironmentHandles;
+  private grassField: WindGrassHandles;
+  private wheelTracks: WheelTrackTrail;
+  private post: PostPipeline;
   private worldProps: AnimatedWorldHandles;
   private particles: ParticleSystem;
   public audio: SteamAudioEngine;
@@ -307,6 +316,8 @@ export class IronHorsesEngine {
 
   // Loop
   private rafId = 0;
+  private yieldTimer: number | null = null;
+  private disposed = false;
   private lastTime = 0;
   private elapsed = 0;
   private hudAccum = 0;
@@ -324,45 +335,51 @@ export class IronHorsesEngine {
     this.onHudUpdate = onHudUpdate;
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.quality = QUALITY_PRESETS[detectInitialQuality(this.renderer)];
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.quality.maxPixelRatio));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type =
+      this.quality.tier === 'balanced' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.05;
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2('#dfcfba', 0.00072);
+    this.scene.fog = new THREE.FogExp2('#dfcfba', 0.00062);
 
-    this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.5, 2600);
+    this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.5, 2800);
 
-    const hemi = new THREE.HemisphereLight('#c8e4ff', '#8f7549', 0.85);
+    this.textures = createProceduralTextures();
+    this.env = buildFrontierEnvironment(this.scene, this.renderer, this.textures, this.quality);
+    this.textures.envMap = this.env.envMap;
+    this.sunOffset.copy(this.env.sunDirection).multiplyScalar(175);
+
+    const hemi = new THREE.HemisphereLight('#bcd8f5', '#8f734a', 0.78);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight('#fff0d2', 2.45);
+    const sun = new THREE.DirectionalLight('#ffecd0', 2.6);
     sun.position.copy(this.sunOffset);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.mapSize.set(this.quality.shadowMapSize, this.quality.shadowMapSize);
     sun.shadow.camera.near = 15;
-    sun.shadow.camera.far = 420;
-    const d = 125;
+    sun.shadow.camera.far = 460;
+    const d = 135;
     sun.shadow.camera.left = -d;
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
     sun.shadow.camera.bottom = -d;
-    sun.shadow.bias = -0.00045;
+    sun.shadow.bias = -0.00042;
     this.scene.add(sun);
     this.scene.add(sun.target);
     this.sunLight = sun;
 
-    this.textures = createProceduralTextures();
-    this.env = buildFrontierEnvironment(this.scene, this.renderer, this.sunOffset.clone().normalize());
-    this.textures.envMap = this.env.envMap;
-
-    const terrain = createTerrainMesh(this.textures);
+    const terrain = createTerrainMesh(this.quality.terrainSegments);
     this.scene.add(terrain);
+    this.grassField = createWindGrassField(this.scene, this.env.sunDirection, this.quality);
+    this.wheelTracks = new WheelTrackTrail(this.scene);
     this.worldProps = populateWorldProps(this.scene, this.textures);
     this.particles = new ParticleSystem(this.scene);
+    this.post = createPostPipeline(this.renderer, this.scene, this.camera, this.quality);
     this.audio = new SteamAudioEngine();
 
     this.corralShowcase = new THREE.Group();
@@ -424,7 +441,7 @@ export class IronHorsesEngine {
 
     this.lastTime = performance.now();
     this.pushHudSnapshot();
-    this.loop(this.lastTime);
+    this.rafId = requestAnimationFrame(this.loop);
   }
 
   private loadProgress(): void {
@@ -606,6 +623,7 @@ export class IronHorsesEngine {
     this.camera.aspect = window.innerWidth / window.innerHeight;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.post.setSize(window.innerWidth, window.innerHeight);
   };
 
   private onWheel = (e: WheelEvent): void => {
@@ -637,6 +655,11 @@ export class IronHorsesEngine {
       this.rallyPosseOnNearbyGiant();
     } else if (code === 'KeyC') {
       this.cycleCameraMode();
+    } else if (code === 'KeyG') {
+      this.cycleQualityTier();
+    } else if (code === 'KeyM') {
+      this.audio.setMusicEnabled(!this.audio.isMusicEnabled());
+      this.showToast(`Frontier Soundtrack: ${this.audio.isMusicEnabled() ? 'ON' : 'OFF'}`);
     } else if (code === 'KeyR') {
       if (this.isNearFairgrounds() && !this.raceState.active) {
         this.startCountyFairRace();
@@ -810,6 +833,26 @@ export class IronHorsesEngine {
     const idx = (order.indexOf(this.cameraMode) + 1) % order.length;
     this.cameraMode = order[idx]!;
     this.showToast(`Camera Mode: ${this.cameraMode.toUpperCase()}`);
+  }
+
+  setQualityTier(tier: QualityTier): void {
+    if (this.quality.tier === tier) return;
+    this.quality = QUALITY_PRESETS[tier];
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.quality.maxPixelRatio));
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.post.setQuality(this.quality);
+    this.post.setSize(window.innerWidth, window.innerHeight);
+    this.grassField.dispose(this.scene);
+    this.grassField = createWindGrassField(this.scene, this.env.sunDirection, this.quality);
+    this.showToast(
+      `Graphics: ${tier.toUpperCase()} · ${this.quality.grassBladeCount.toLocaleString()} grass blades · ${this.quality.enableBloom ? 'HDR Bloom ON' : 'Fast Mode'}`,
+    );
+  }
+
+  cycleQualityTier(): void {
+    const order: QualityTier[] = ['ultra', 'high', 'balanced'];
+    const next = order[(order.indexOf(this.quality.tier) + 1) % order.length]!;
+    this.setQualityTier(next);
   }
 
   warpToLandmark(key: 'prairie' | 'river' | 'cliffs' | 'giants' | 'fair' | 'ranch'): void {
@@ -1509,7 +1552,8 @@ export class IronHorsesEngine {
   // ==================== MAIN SIMULATION LOOP ====================
 
   private loop = (now: number): void => {
-    this.rafId = requestAnimationFrame(this.loop);
+    if (this.disposed) return;
+    const frameStart = performance.now();
     const dt = Math.min(0.05, Math.max(0.001, (now - this.lastTime) / 1000));
     this.lastTime = now;
     this.elapsed += dt;
@@ -1543,6 +1587,26 @@ export class IronHorsesEngine {
     this.particles.update(dt);
     this.updateCamera(dt);
 
+    const activeX = this.mounted ? this.mountX : this.playerX;
+    const activeZ = this.mounted ? this.mountZ : this.playerZ;
+    const activeScale = this.mounted ? this.stable[this.activeMountIndex]!.scale : 1.0;
+    const grassFocusX = activeX * 0.65 + this.camera.position.x * 0.35;
+    const grassFocusZ = activeZ * 0.65 + this.camera.position.z * 0.35;
+    this.grassField.update(
+      this.elapsed,
+      grassFocusX,
+      grassFocusZ,
+      activeX,
+      activeZ,
+      this.mounted ? 3.8 * activeScale : 1.65,
+    );
+    this.audio.updateAmbient(
+      this.mounted,
+      this.mounted ? this.mountSpeed : this.playerSpeed,
+      isInWater(activeX, activeZ),
+      activeScale,
+    );
+
     this.netSendAccum += dt;
     if (this.netSendAccum >= 1 / 15) {
       this.netSendAccum = 0;
@@ -1560,12 +1624,26 @@ export class IronHorsesEngine {
       });
     }
 
-    this.renderer.render(this.scene, this.camera);
+    if (!document.hidden) {
+      this.post.render(this.camera, this.env.sunDirection);
+    }
 
     this.hudAccum += dt;
     if (this.hudAccum >= 0.085) {
       this.hudAccum = 0;
       this.pushHudSnapshot();
+    }
+
+    // On software/CPU WebGL renderers where a single frame exceeds 80ms, yield a brief breath
+    // so WebSocket I/O, input events, and sibling tabs never starve; hardware GPUs stay locked to rAF.
+    const frameMs = performance.now() - frameStart;
+    if (this.quality.tier === 'balanced' && frameMs > 80) {
+      this.yieldTimer = window.setTimeout(() => {
+        this.yieldTimer = null;
+        if (!this.disposed) this.rafId = requestAnimationFrame(this.loop);
+      }, 28);
+    } else {
+      this.rafId = requestAnimationFrame(this.loop);
     }
   };
 
@@ -1883,6 +1961,9 @@ export class IronHorsesEngine {
     // Giant Leviathan & High-Power Dreadnought boulder smashing!
     if (stats.power >= 85 && Math.abs(this.mountSpeed) > 6) {
       const smashed = this.worldProps.trySmashBoulders(this.mountX, this.mountZ, 3.2 * genome.scale);
+      if (smashed.length > 0) {
+        this.audio.playBoulderSmash();
+      }
       for (const hit of smashed) {
         for (let i = 0; i < 8; i++) {
           this.particles.emit(
@@ -1918,6 +1999,9 @@ export class IronHorsesEngine {
     this.playerCowboy.update(dt, 0, false, null, null, 0);
 
     this.audio.updateChug(dt, this.mountSpeed, genome.scale);
+    if (Math.abs(this.mountSpeed) > 1.5) {
+      this.wheelTracks.stamp(this.mountX, this.mountZ, this.mountYaw, genome.scale);
+    }
 
     this.mountSteamTimer += dt * (3.2 + Math.abs(this.mountSpeed) * 0.42);
     if (this.mountSteamTimer >= 1) {
@@ -2518,6 +2602,7 @@ export class IronHorsesEngine {
       toastText: this.toastText,
       muted: this.audio.isMuted(),
       musicEnabled: this.audio.isMusicEnabled(),
+      qualityTier: this.quality.tier,
       coords: { x: Math.round(px), z: Math.round(pz) },
       wildCounts: counts,
       coalVeinsAvailable: this.worldProps.getAvailableCoalVeins().length,
@@ -2540,6 +2625,8 @@ export class IronHorsesEngine {
       toggleMount: () => this.toggleMount(),
       selectMount: (i: number) => this.selectMount(i),
       cycleCamera: () => this.cycleCameraMode(),
+      setQuality: (tier: QualityTier) => this.setQualityTier(tier),
+      cycleQuality: () => this.cycleQualityTier(),
       getWildTrains: () =>
         this.wildTrains.map((w) => ({
           id: w.id,
@@ -2591,14 +2678,21 @@ export class IronHorsesEngine {
   }
 
   dispose(): void {
+    this.disposed = true;
     cancelAnimationFrame(this.rafId);
+    if (this.yieldTimer !== null) {
+      window.clearTimeout(this.yieldTimer);
+      this.yieldTimer = null;
+    }
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     this.canvas.removeEventListener('mousedown', this.onPointerDown);
     window.removeEventListener('mouseup', this.onPointerUp);
     this.canvas.removeEventListener('wheel', this.onWheel);
-    this.audio.stopFanfare();
+    this.audio.dispose();
+    this.grassField.dispose(this.scene);
+    this.post.dispose();
     this.net.dispose();
     this.renderer.dispose();
   }

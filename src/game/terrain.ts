@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import type { ProceduralTexturePack } from './textures';
 
 export const WORLD_HALF_SIZE = 750;
 export const WATER_LEVEL = 0.0;
@@ -34,12 +33,10 @@ function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
 }
 
-/** Grand meandering Western river X centerline across the 1.5km frontier */
 export function getRiverCenterX(z: number): number {
   return -218 + Math.sin(z * 0.0065) * 58 + Math.cos(z * 0.0032 + 0.7) * 28;
 }
 
-/** Half-width of the river (broad shimmering lagoon in the Giant Basin!) */
 export function getRiverHalfWidth(z: number): number {
   const basinWiden = Math.exp(-(((z + 205) / 110) ** 2)) * 32;
   return 24 + basinWiden;
@@ -79,7 +76,7 @@ function fbm(x: number, z: number): number {
 /**
  * Iconic Monument Valley sandstone mesa profile:
  * - Sloped talus scree apron around base
- * - Steep fluted terraced sandstone cliffs (climbable by Cog Climbers!)
+ * - Steep fluted terraced sandstone cliff walls (climbable by Cog Climbers!)
  * - Crisp flat-topped tableland summit plateau
  */
 function monumentMesa(
@@ -94,51 +91,40 @@ function monumentMesa(
   const dx = (x - cx) / rx;
   const dz = (z - cz) / rz;
   const ang = Math.atan2(dz, dx);
-  // Vertical sandstone buttress fluting + organic erosion warp
   const fluting = Math.sin(ang * 11 + fbm(x * 0.015, z * 0.015) * 2.5) * 0.045;
   const warp = fbm(x * 0.012, z * 0.012) * 0.14 + fluting;
   const dist = Math.hypot(dx, dz) + warp;
   if (dist >= 1.38) return 0;
 
-  // 1. Sloped talus scree apron (dist 1.38 -> 0.88)
   const apron = (1 - smoothstep(0.84, 1.36, dist)) * 0.22;
-
-  // 2. Steep stepped Monument Valley cliff walls (dist 0.90 -> 0.52)
   const cliffRaw = 1 - smoothstep(0.5, 0.9, dist);
   const terraces = 5;
   const stepBase = Math.floor(cliffRaw * terraces) / terraces;
   const stepFrac = (cliffRaw * terraces) % 1;
   const terraced = stepBase + smoothstep(0.14, 0.86, stepFrac) / terraces;
   const cliff = (cliffRaw * 0.35 + terraced * 0.65) * 0.78;
-
-  // Subtle rimrock undulation on flat top
   const plateauNoise = dist < 0.52 ? fbm(x * 0.025, z * 0.025) * 0.65 : 0;
 
   return (apron + cliff) * height + plateauNoise;
 }
 
 export function getTerrainHeight(x: number, z: number): number {
-  // Vast gently rolling sunlit frontier prairie
   let h = 3.2 + fbm(x * 0.0045, z * 0.0045) * 4.4 + fbm(x * 0.018, z * 0.018) * 0.65;
 
-  // Keep spawn prairie open and pleasant
   const spawnDist = Math.hypot(x - LANDMARKS.spawn.x, z - LANDMARKS.spawn.z);
   const spawnFlat = 1 - smoothstep(45, 115, spawnDist);
   h = h * (1 - spawnFlat * 0.55) + 3.0 * (spawnFlat * 0.55);
 
-  // Flatten Ranch Corral compound smoothly
   const ranchDist = Math.hypot(x - LANDMARKS.ranchCorral.x, z - LANDMARKS.ranchCorral.z);
   const ranchFlat = 1 - smoothstep(26, 60, ranchDist);
   h = h * (1 - ranchFlat) + 2.8 * ranchFlat;
 
-  // Flatten County Fairgrounds oval & spectator grounds smoothly
   const fairDx = (x - FAIR_OVAL.cx) / (FAIR_OVAL.rx + 42);
   const fairDz = (z - FAIR_OVAL.cz) / (FAIR_OVAL.rz + 42);
   const fairDist = Math.hypot(fairDx, fairDz);
   const fairFlat = 1 - smoothstep(0.85, 1.35, fairDist);
   h = h * (1 - fairFlat) + 2.9 * fairFlat;
 
-  // Monument Valley Red-Rock Mesas & Buttes framing the 1.5km horizon!
   const northMesa = monumentMesa(x, z, 70, -365, 138, 86, 52);
   const westButte = monumentMesa(x, z, -445, -90, 120, 95, 68);
   const westSpire = monumentMesa(x, z, -495, -245, 72, 62, 74);
@@ -148,13 +134,12 @@ export function getTerrainHeight(x: number, z: number): number {
 
   h += Math.max(northMesa, westButte, westSpire, neMesa, swButte, farEastButte);
 
-  // Carve grand meandering reflective river channel (shallow fordable riverbed)
   const riverX = getRiverCenterX(z);
   const riverHalf = getRiverHalfWidth(z);
   const distToRiver = Math.abs(x - riverX);
   if (distToRiver < riverHalf + 28) {
     const bankT = 1 - smoothstep(riverHalf - 4, riverHalf + 26, distToRiver);
-    const bedDepth = -0.78 + Math.sin(z * 0.03) * 0.08;
+    const bedDepth = -0.82 + Math.sin(z * 0.03) * 0.08;
     h = h * (1 - bankT) + bedDepth * bankT;
   }
 
@@ -214,11 +199,14 @@ export function getBiomeAt(x: number, z: number): BiomeType {
 }
 
 /**
- * Generates the high-resolution textured & vertex-colored 1.5km Western frontier terrain mesh.
+ * Generates the AAA Multi-Biome Procedural GLSL PBR Terrain Mesh:
+ * - World-space razor-sharp horizontal Monument Valley sandstone strata & vertical erosion cracks
+ * - Seamless non-tiling macro+micro prairie grassland mottling & sunlit soil grain
+ * - Glossy wet shoreline mud/pebbles glistening alongside the planar-mirror river
+ * - Full Three.js soft PCF shadows, golden-hour lighting, and atmospheric fog preserved via onBeforeCompile!
  */
-export function createTerrainMesh(textures?: ProceduralTexturePack): THREE.Mesh {
+export function createTerrainMesh(segments = 190): THREE.Mesh {
   const size = WORLD_HALF_SIZE * 2;
-  const segments = 160;
   const row = segments + 1;
   const cell = size / segments;
   const geo = new THREE.PlaneGeometry(size, size, segments, segments);
@@ -232,19 +220,16 @@ export function createTerrainMesh(textures?: ProceduralTexturePack): THREE.Mesh 
     pos.setY(i, h);
   }
 
+  // Vertex colors carry clean macro biome weights (Prairie, Fair dirt, Ranch yard, Riverbanks, Mesa scree)
   const colors = new Float32Array(pos.count * 3);
-
-  const cPrairie = new THREE.Color('#979654');
-  const cDryGrass = new THREE.Color('#b8a566');
-  const cLushBank = new THREE.Color('#6f8545');
-  const cWetSand = new THREE.Color('#7a6a50');
-  const cRiverbed = new THREE.Color('#584f3f');
-  const cRedRockBase = new THREE.Color('#bd5d3b');
-  const cRedRockMid = new THREE.Color('#d47247');
-  const cRedRockDarkBand = new THREE.Color('#923d25');
-  const cCapRock = new THREE.Color('#d89364');
-  const cFairDirt = new THREE.Color('#ba9266');
-  const cRanchDirt = new THREE.Color('#a68b5d');
+  const cPrairie = new THREE.Color('#8e914e');
+  const cDryGrass = new THREE.Color('#b6a25e');
+  const cLushBank = new THREE.Color('#6f8543');
+  const cWetSand = new THREE.Color('#b89a6c');
+  const cRiverbed = new THREE.Color('#6e5c44');
+  const cRedRock = new THREE.Color('#bd5d3b');
+  const cFairDirt = new THREE.Color('#b88e60');
+  const cRanchDirt = new THREE.Color('#a38659');
   const tmp = new THREE.Color();
 
   for (let i = 0; i < pos.count; i++) {
@@ -252,7 +237,6 @@ export function createTerrainMesh(textures?: ProceduralTexturePack): THREE.Mesh 
     const z = pos.getZ(i);
     const y = heights[i]!;
 
-    // Fast neighbor-grid finite-difference slope (zero redundant heightmap recomputation!)
     const ix = i % row;
     const iz = Math.floor(i / row);
     const hL = heights[iz * row + Math.max(0, ix - 1)]!;
@@ -265,45 +249,32 @@ export function createTerrainMesh(textures?: ProceduralTexturePack): THREE.Mesh 
     const slope = Math.acos(Math.max(-1, Math.min(1, ny))) * (180 / Math.PI);
 
     const n = fbm(x * 0.025, z * 0.025);
-    const fine = fbm(x * 0.08, z * 0.08);
     const oval = getFairOvalTrackDistance(x, z);
     const ranchDist = Math.hypot(x - LANDMARKS.ranchCorral.x, z - LANDMARKS.ranchCorral.z);
 
     if (y < WATER_LEVEL + 0.16) {
-      tmp.copy(cRiverbed).lerp(cWetSand, smoothstep(-0.7, 0.16, y));
+      tmp.copy(cRiverbed).lerp(cWetSand, smoothstep(-0.75, 0.16, y));
     } else if (y > 9.5 || slope > 24) {
-      const strataA = Math.sin(y * 0.78 + n * 1.8) * 0.5 + 0.5;
-      const strataB = Math.sin(y * 2.1 + fine * 1.2) * 0.5 + 0.5;
-      tmp.copy(cRedRockBase).lerp(cRedRockMid, smoothstep(9.5, 42, y));
-      tmp.lerp(cRedRockDarkBand, strataA * 0.42);
-      tmp.lerp(cCapRock, strataB * 0.16);
-      if (y > 38 && slope < 10) {
-        tmp.lerp(cCapRock, 0.45);
-        tmp.lerp(cDryGrass, 0.22);
-      }
+      tmp.copy(cRedRock);
     } else if (oval.onTrack) {
       const edgeT = Math.abs(oval.signedFromCenterline) / FAIR_OVAL.halfWidth;
       tmp.copy(cFairDirt).lerp(cPrairie, smoothstep(0.84, 1.0, edgeT));
-      tmp.offsetHSL(0, 0, fine * 0.04);
     } else {
       const savannaT = smoothstep(120, 290, x);
-      tmp.copy(cPrairie).lerp(cDryGrass, clamp01(0.26 + n * 0.36 + savannaT * 0.42));
-      tmp.offsetHSL(0, 0, fine * 0.035);
+      tmp.copy(cPrairie).lerp(cDryGrass, clamp01(0.24 + n * 0.38 + savannaT * 0.44));
 
       const riverDist = Math.abs(x - getRiverCenterX(z)) - getRiverHalfWidth(z);
-      if (riverDist < 22) {
-        tmp.lerp(cLushBank, (1 - smoothstep(3, 22, Math.max(0, riverDist))) * 0.72);
+      if (riverDist < 24) {
+        tmp.lerp(cLushBank, (1 - smoothstep(2, 24, Math.max(0, riverDist))) * 0.72);
       }
-      if (y < 0.75) {
-        tmp.lerp(cWetSand, 1 - smoothstep(0.16, 0.75, y));
+      if (y < 1.35) {
+        tmp.lerp(cWetSand, (1 - smoothstep(0.16, 1.35, y)) * 0.82);
       }
-
       if (ranchDist < 24) {
-        tmp.lerp(cRanchDirt, (1 - smoothstep(14, 24, ranchDist)) * 0.52);
+        tmp.lerp(cRanchDirt, (1 - smoothstep(14, 24, ranchDist)) * 0.56);
       }
-
       if (y > 6.8) {
-        tmp.lerp(cRedRockBase, smoothstep(6.8, 9.8, y));
+        tmp.lerp(cRedRock, smoothstep(6.8, 9.8, y));
       }
     }
 
@@ -317,10 +288,114 @@ export function createTerrainMesh(textures?: ProceduralTexturePack): THREE.Mesh 
 
   const mat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    map: textures?.terrainDetail ?? null,
-    roughness: 0.94,
+    roughness: 0.92,
     metalness: 0.0,
   });
+
+  // Inject AAA per-pixel world-space sandstone cliff strata, erosion cracks, grass grain & wet glossy banks!
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         varying vec3 vTerrainWorldPos;
+         varying vec3 vTerrainWorldNorm;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+         vTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+         vTerrainWorldNorm = normalize(mat3(modelMatrix) * objectNormal);`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         varying vec3 vTerrainWorldPos;
+         varying vec3 vTerrainWorldNorm;
+
+         float tHash(vec2 p) {
+           vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+           p3 += dot(p3, p3.yzx + 33.33);
+           return fract((p3.x + p3.y) * p3.z);
+         }
+         float tNoise(vec2 p) {
+           vec2 i = floor(p);
+           vec2 f = fract(p);
+           vec2 u = f * f * (3.0 - 2.0 * f);
+           return mix(
+             mix(tHash(i), tHash(i + vec2(1.0, 0.0)), u.x),
+             mix(tHash(i + vec2(0.0, 1.0)), tHash(i + vec2(1.0, 1.0)), u.x),
+             u.y
+           );
+         }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         vec3 wp = vTerrainWorldPos;
+         vec3 wn = normalize(vTerrainWorldNorm);
+         float slopeMask = smoothstep(0.92, 0.72, wn.y);
+         float cliffMask = max(slopeMask, smoothstep(8.2, 12.0, wp.y));
+
+         float fineGrain = tNoise(wp.xz * 1.95);
+         vec3 finalCol = diffuseColor.rgb;
+
+         if (cliffMask < 0.995) {
+           // Multi-scale organic grass, wildflower speckles & sunlit soil detail (zero tiling!)
+           float macroVar = tNoise(wp.xz * 0.048);
+           float midGrain = tNoise(wp.xz * 0.36);
+           float prairieMicro = (macroVar - 0.5) * 0.20 + (midGrain - 0.5) * 0.14 + (fineGrain - 0.5) * 0.11;
+           vec3 meadowTint = mix(vec3(0.92, 0.96, 0.86), vec3(1.10, 1.01, 0.84), smoothstep(0.28, 0.76, macroVar));
+           vec3 prairieCol = diffuseColor.rgb * meadowTint * (1.0 + prairieMicro);
+           float soilPatch = smoothstep(0.66, 0.85, macroVar * 0.65 + midGrain * 0.35);
+           prairieCol = mix(prairieCol, vec3(0.46, 0.37, 0.21) * (0.92 + fineGrain * 0.16), soilPatch * 0.32);
+           finalCol = prairieCol;
+         }
+
+         if (cliffMask > 0.005) {
+           // Razor-sharp per-pixel Monument Valley horizontal sandstone strata & vertical erosion flutes!
+           float warp = tNoise(wp.xz * 0.05) * 2.8;
+           float strataCoord = wp.y * 0.68 + warp;
+           float bandLarge = sin(strataCoord * 2.2) * 0.5 + 0.5;
+           float bandSharp = pow(sin(strataCoord * 5.6 + fineGrain * 0.7) * 0.5 + 0.5, 2.2);
+           float vertCrack = smoothstep(0.62, 0.88, tNoise(vec2((wp.x + wp.z) * 0.32, wp.y * 0.08)));
+
+           vec3 rockLight = vec3(0.84, 0.48, 0.29);
+           vec3 rockMid   = vec3(0.70, 0.32, 0.19);
+           vec3 rockDark  = vec3(0.45, 0.18, 0.11);
+           vec3 rockCap   = vec3(0.86, 0.60, 0.40);
+
+           vec3 cliffCol = mix(rockMid, rockLight, bandLarge);
+           cliffCol = mix(cliffCol, rockDark, bandSharp * 0.52);
+           cliffCol = mix(cliffCol, rockDark * 0.78, vertCrack * 0.35);
+           cliffCol *= 0.92 + fineGrain * 0.18;
+           float plateauTop = smoothstep(34.0, 44.0, wp.y) * smoothstep(0.88, 0.98, wn.y);
+           cliffCol = mix(cliffCol, rockCap * (0.94 + fineGrain * 0.14), plateauTop * 0.72);
+           finalCol = mix(finalCol, cliffCol, cliffMask);
+         }
+
+         // Warm sandy riverbank pebble transition + gently darkened wet shoreline (no harsh black border!)
+         if (wp.y < 1.95 && cliffMask < 0.8) {
+           float sandBand = (1.0 - smoothstep(0.25, 1.85, wp.y)) * (1.0 - cliffMask);
+           vec3 riverSand = vec3(0.48, 0.39, 0.24) * (0.86 + fineGrain * 0.26);
+           finalCol = mix(finalCol, riverSand, sandBand * 0.68);
+           float wetBand = 1.0 - smoothstep(-0.05, 0.62, wp.y);
+           finalCol = mix(finalCol, finalCol * vec3(0.76, 0.74, 0.68), wetBand * 0.52);
+         }
+
+         diffuseColor.rgb = finalCol;`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+         float wetRoughMask = 1.0 - smoothstep(0.0, 1.2, vTerrainWorldPos.y);
+         float cliffRoughMask = smoothstep(0.90, 0.74, normalize(vTerrainWorldNorm).y);
+         roughnessFactor = mix(roughnessFactor, 0.76, cliffRoughMask);
+         roughnessFactor = mix(roughnessFactor, 0.18, wetRoughMask);`,
+      );
+  };
 
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;

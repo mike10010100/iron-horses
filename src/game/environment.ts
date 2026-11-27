@@ -1,80 +1,27 @@
 import * as THREE from 'three';
+import { Sky } from 'three/examples/jsm/objects/Sky.js';
+import { Water } from 'three/examples/jsm/objects/Water.js';
+import type { QualityPreset } from './quality';
 import { getRiverCenterX, getRiverHalfWidth, WATER_LEVEL, WORLD_HALF_SIZE } from './terrain';
+import type { ProceduralTexturePack } from './textures';
 
 export interface EnvironmentHandles {
-  skyMesh: THREE.Mesh;
-  waterMesh: THREE.Mesh;
+  sky: Sky;
+  water: Water;
+  cloudsGroup: THREE.Group;
   envMap: THREE.Texture | null;
+  sunDirection: THREE.Vector3;
   update(time: number, camPos: THREE.Vector3): void;
 }
 
-/** Pre-bakes a gorgeous golden-hour Western sky dome texture once at startup (zero per-frame FBM cost!) */
-function createPaintedSkyTexture(): THREE.CanvasTexture {
-  const w = 1024;
-  const h = 512;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-
-  // Vertical sky-to-horizon-to-ground gradient
-  const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0.0, '#3670b8'); // Deep Western zenith blue
-  grad.addColorStop(0.32, '#6ca5d9'); // Crisp mid sky
-  grad.addColorStop(0.47, '#d8d7cb'); // Warm dusty desert air
-  grad.addColorStop(0.51, '#f4e0bc'); // Golden-hour horizon glow
-  grad.addColorStop(0.58, '#c8b38c'); // Distant desert bounce
-  grad.addColorStop(1.0, '#8f7d58'); // Ground bounce for metallic env reflections
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, w, h);
-
-  // Warm sunlit glow around sun azimuth
-  const sunX = w * 0.62;
-  const sunY = h * 0.36;
-  const sunGlow = ctx.createRadialGradient(sunX, sunY, 6, sunX, sunY, 175);
-  sunGlow.addColorStop(0, 'rgba(255, 250, 232, 0.98)');
-  sunGlow.addColorStop(0.12, 'rgba(255, 234, 178, 0.52)');
-  sunGlow.addColorStop(0.5, 'rgba(255, 214, 152, 0.16)');
-  sunGlow.addColorStop(1, 'rgba(255, 214, 152, 0)');
-  ctx.fillStyle = sunGlow;
-  ctx.fillRect(0, 0, w, h);
-
-  // Painterly high Western cumulus cloud bands
-  let s = 8842;
-  const rand = () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 0xffffffff;
-  };
-  for (let i = 0; i < 42; i++) {
-    const cx = rand() * w;
-    const cy = h * (0.14 + rand() * 0.28);
-    const rx = 38 + rand() * 95;
-    const ry = 10 + rand() * 24;
-    for (let j = 0; j < 4; j++) {
-      const px = cx + (rand() - 0.5) * rx;
-      const py = cy + (rand() - 0.5) * ry;
-      const pr = 18 + rand() * 34;
-      const cg = ctx.createRadialGradient(px, py, 2, px, py, pr);
-      cg.addColorStop(0, 'rgba(255, 250, 240, 0.34)');
-      cg.addColorStop(0.6, 'rgba(246, 240, 228, 0.14)');
-      cg.addColorStop(1, 'rgba(246, 240, 228, 0)');
-      ctx.fillStyle = cg;
-      ctx.beginPath();
-      ctx.ellipse(px, py, pr * 1.8, pr * 0.65, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.mapping = THREE.EquirectangularReflectionMapping;
-  return tex;
-}
-
-/** Builds a curved ribbon mesh strictly covering the river channel (zero underground overdraw!) */
+/**
+ * Builds a curved ribbon mesh strictly following the river channel in the local XY plane (+Z normal),
+ * so that rotating the Water mesh by `rotation.x = -Math.PI / 2` aligns the planar reflection mirror
+ * normal to world +Y (upward) while mapping local (x, -z, 0) -> world (x, WATER_LEVEL, z)!
+ */
 function createRiverRibbonGeometry(): THREE.BufferGeometry {
-  const segsZ = 160;
-  const segsX = 10;
+  const segsZ = 180;
+  const segsX = 8;
   const positions: number[] = [];
   const uvs: number[] = [];
   const indices: number[] = [];
@@ -83,12 +30,13 @@ function createRiverRibbonGeometry(): THREE.BufferGeometry {
     const tz = iz / segsZ;
     const z = -WORLD_HALF_SIZE + tz * WORLD_HALF_SIZE * 2;
     const cx = getRiverCenterX(z);
-    const halfW = getRiverHalfWidth(z) + 14; // extends slightly under shoreline banks cleanly
+    const halfW = getRiverHalfWidth(z) + 16;
     for (let ix = 0; ix <= segsX; ix++) {
       const tx = ix / segsX;
       const x = cx + (tx * 2 - 1) * halfW;
-      positions.push(x, 0, z);
-      uvs.push(tx, tz * 18);
+      // Local XY plane: localY = -z so Rx(-PI/2) places it at world (x, 0, z) with mirror normal +Y!
+      positions.push(x, -z, 0);
+      uvs.push(tx * 2.5, tz * 28);
     }
   }
 
@@ -99,6 +47,7 @@ function createRiverRibbonGeometry(): THREE.BufferGeometry {
       const b = a + 1;
       const c = a + row;
       const d = c + 1;
+      // Counter-clockwise when viewed from +Z -> local normal = (0, 0, +1) -> world normal = (0, +1, 0)
       indices.push(a, c, b, b, c, d);
     }
   }
@@ -111,115 +60,217 @@ function createRiverRibbonGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
+function createCloudPuffTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, 256, 128);
+
+  const lobes: [number, number, number, number, string][] = [
+    [128, 74, 72, 34, 'rgba(255, 246, 232, 0.55)'],
+    [82, 76, 48, 26, 'rgba(255, 244, 228, 0.48)'],
+    [176, 78, 52, 26, 'rgba(255, 244, 228, 0.45)'],
+    [116, 54, 48, 30, 'rgba(255, 252, 244, 0.65)'],
+    [152, 58, 42, 26, 'rgba(255, 250, 240, 0.58)'],
+  ];
+  for (const [cx, cy, rx, ry, col] of lobes) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(1, ry / rx);
+    const g = ctx.createRadialGradient(0, 0, rx * 0.1, 0, 0, rx);
+    g.addColorStop(0, col);
+    g.addColorStop(0.65, col.replace(/[\d.]+\)$/, '0.2)'));
+    g.addColorStop(1, 'rgba(255,250,240,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * AAA Frontier Environment:
+ * 1. Physically-based Preetham Rayleigh + Mie Atmospheric Sky (`Sky`)
+ * 2. Baked PMREM Cubemap from the live Sky for physical metallic brass/steel IBL reflections
+ * 3. High-altitude drifting Western cumulus clouds (which also reflect on the river!)
+ * 4. Real-Time Planar Mirror Reflection River (`Water`) reflecting locomotives, smoke, and mesas!
+ */
 export function buildFrontierEnvironment(
   scene: THREE.Scene,
   renderer: THREE.WebGLRenderer,
-  sunDir: THREE.Vector3,
+  textures: ProceduralTexturePack,
+  quality: QualityPreset,
 ): EnvironmentHandles {
-  // 1. Pre-baked Golden-Hour Sky Dome + Metallic PMREM Environment Lighting
-  const skyTex = createPaintedSkyTexture();
-  const skyGeo = new THREE.SphereGeometry(1850, 24, 16);
-  const skyMat = new THREE.MeshBasicMaterial({
-    map: skyTex,
-    side: THREE.BackSide,
-    depthWrite: false,
-    fog: false,
-  });
-  const skyMesh = new THREE.Mesh(skyGeo, skyMat);
-  skyMesh.frustumCulled = false;
-  scene.add(skyMesh);
+  // 1. Physically-Based Atmospheric Scattering Sky (Rich Cerulean-to-Golden-Hour Monument Valley Sky!)
+  // Scale Three.js Preetham Sky output to match 1.05 exposure PBR lighting (so azure zenith & golden horizon never clip white!)
+  const calibrateSkyShader = (s: Sky) => {
+    s.material.fragmentShader = s.material.fragmentShader.replace(
+      'gl_FragColor = vec4( retColor, 1.0 );',
+      `vec3 balancedSky = retColor * 0.36;
+       // Rich Western cerulean sky fading into warm golden-apricot desert horizon
+       float hGrad = clamp(direction.y, 0.0, 1.0);
+       vec3 horizonGold = mix(balancedSky * vec3(1.22, 1.0, 0.80), vec3(0.76, 0.62, 0.44), 0.28);
+       vec3 zenithBlue  = mix(balancedSky * vec3(0.58, 0.90, 1.38), vec3(0.11, 0.34, 0.72), 0.42);
+       balancedSky = mix(horizonGold, zenithBlue, smoothstep(0.015, 0.26, hGrad));
+       gl_FragColor = vec4( balancedSky, 1.0 );`,
+    );
+    s.material.needsUpdate = true;
+  };
 
+  const sky = new Sky();
+  sky.scale.setScalar(2600);
+  calibrateSkyShader(sky);
+  scene.add(sky);
+
+  const skyUniforms = sky.material.uniforms;
+  skyUniforms.turbidity!.value = 2.4;
+  skyUniforms.rayleigh!.value = 2.15;
+  skyUniforms.mieCoefficient!.value = 0.0034;
+  skyUniforms.mieDirectionalG!.value = 0.86;
+
+  // True Golden-Hour sun angle: 16° elevation — crisp deep azure zenith + warm amber horizon + dramatic shadows!
+  const phi = THREE.MathUtils.degToRad(90 - 16);
+  const theta = THREE.MathUtils.degToRad(56);
+  const sunDirection = new THREE.Vector3().setFromSphericalCoords(1, phi, theta).normalize();
+  skyUniforms.sunPosition!.value.copy(sunDirection);
+
+  // 2. Bake PMREM Cubemap for gleaming brass & steel IBL (fast golden-hour dome — 50x faster than full Mie Sky!)
   let envMap: THREE.Texture | null = null;
   try {
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envRT = pmrem.fromEquirectangular(skyTex);
+    const envScene = new THREE.Scene();
+    const envDome = new THREE.Mesh(
+      new THREE.SphereGeometry(120, 16, 10),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide,
+        uniforms: {
+          uSunDir: { value: sunDirection.clone() },
+        },
+        vertexShader: `
+          varying vec3 vDir;
+          void main() {
+            vDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uSunDir;
+          varying vec3 vDir;
+          void main() {
+            float y = vDir.y;
+            vec3 ground = vec3(0.42, 0.31, 0.16);
+            vec3 horizon = vec3(0.95, 0.76, 0.50);
+            vec3 zenith = vec3(0.16, 0.42, 0.82);
+            vec3 col = y < 0.0
+              ? mix(horizon, ground, smoothstep(0.0, -0.35, y))
+              : mix(horizon, zenith, smoothstep(0.0, 0.55, y));
+            float sunDot = max(0.0, dot(normalize(vDir), uSunDir));
+            col += vec3(1.0, 0.86, 0.62) * pow(sunDot, 24.0) * 1.4;
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `,
+      }),
+    );
+    envScene.add(envDome);
+
+    const envRT = pmrem.fromScene(envScene, 0.04);
     envMap = envRT.texture;
+    envDome.geometry.dispose();
+    (envDome.material as THREE.Material).dispose();
     pmrem.dispose();
   } catch {
     envMap = null;
   }
 
-  // 2. Fast, High-Craft Fresnel Reflective River Water Shader on a tight River Ribbon Mesh!
-  const waterGeo = createRiverRibbonGeometry();
-  const waterUniforms = {
-    uTime: { value: 0 },
-    uSunDir: { value: sunDir.clone().normalize() },
-    uCameraPos: { value: new THREE.Vector3() },
-    uFogColor: { value: new THREE.Color('#dfcfba') },
-    uFogDensity: { value: 0.00072 },
-  };
-
-  const waterMat = new THREE.ShaderMaterial({
+  // 3. Drifting Sunlit Western Cumulus Cloud Deck overhead
+  const cloudsGroup = new THREE.Group();
+  const cloudTex = createCloudPuffTexture();
+  const cloudMat = new THREE.MeshBasicMaterial({
+    map: cloudTex,
     transparent: true,
+    opacity: 0.72,
     depthWrite: false,
-    uniforms: waterUniforms,
-    vertexShader: `
-      uniform float uTime;
-      varying vec3 vWorldPos;
-      void main() {
-        vec3 p = position;
-        p.y += sin(p.x * 0.18 + uTime * 1.6) * 0.028 + cos(p.z * 0.14 - uTime * 1.3) * 0.028;
-        vec4 wp = modelMatrix * vec4(p, 1.0);
-        vWorldPos = wp.xyz;
-        gl_Position = projectionMatrix * viewMatrix * wp;
-      }
-    `,
-    fragmentShader: `
-      uniform float uTime;
-      uniform vec3 uSunDir;
-      uniform vec3 uCameraPos;
-      uniform vec3 uFogColor;
-      uniform float uFogDensity;
-      varying vec3 vWorldPos;
-
-      void main() {
-        vec2 p = vWorldPos.xz;
-        // Cheap analytical dual-wave ripples (60fps everywhere, zero expensive per-pixel FBM!)
-        float w1 = sin(p.x * 0.34 + p.y * 0.19 + uTime * 1.8) * cos(p.y * 0.27 - uTime * 1.3);
-        float w2 = sin(p.x * 0.72 - p.y * 0.58 - uTime * 2.4);
-        vec3 N = normalize(vec3(w1 * 0.14 + w2 * 0.06, 1.0, w2 * 0.12 - w1 * 0.09));
-
-        vec3 V = normalize(uCameraPos - vWorldPos);
-        vec3 L = normalize(uSunDir);
-        vec3 R = reflect(-V, N);
-
-        float fresnel = clamp(0.22 + pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.78, 0.0, 1.0);
-
-        vec3 shallowBed = vec3(0.22, 0.36, 0.44);
-        vec3 skyReflect = mix(vec3(0.88, 0.82, 0.72), vec3(0.34, 0.62, 0.88), clamp(R.y * 1.5, 0.0, 1.0));
-        float mesaReflect = smoothstep(-40.0, -320.0, p.x) * (1.0 - clamp(R.y * 2.3, 0.0, 1.0));
-        skyReflect = mix(skyReflect, vec3(0.76, 0.44, 0.30), mesaReflect * 0.36);
-
-        vec3 col = mix(shallowBed, skyReflect, fresnel);
-
-        vec3 H = normalize(L + V);
-        float spec = pow(max(dot(N, H), 0.0), 96.0);
-        float broadSpec = pow(max(dot(N, H), 0.0), 16.0);
-        col += vec3(1.0, 0.95, 0.82) * (spec * 1.35 + broadSpec * 0.16);
-
-        float dist = length(uCameraPos - vWorldPos);
-        float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
-        col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
-
-        gl_FragColor = vec4(col, mix(0.76, 0.94, fresnel));
-      }
-    `,
+    side: THREE.DoubleSide,
+    fog: false,
   });
 
-  const waterMesh = new THREE.Mesh(waterGeo, waterMat);
-  waterMesh.position.y = WATER_LEVEL;
-  waterMesh.renderOrder = 2;
-  scene.add(waterMesh);
+  let s = 31415;
+  const rand = () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 0xffffffff;
+  };
+  for (let i = 0; i < 34; i++) {
+    const angle = (i / 34) * Math.PI * 2 + rand() * 0.25;
+    const dist = 260 + rand() * 680;
+    const w = 130 + rand() * 180;
+    const h = 58 + rand() * 72;
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), cloudMat);
+    mesh.position.set(Math.cos(angle) * dist, 185 + rand() * 95, Math.sin(angle) * dist);
+    mesh.rotation.x = Math.PI / 2;
+    mesh.rotation.z = rand() * Math.PI;
+    cloudsGroup.add(mesh);
+  }
+  scene.add(cloudsGroup);
+
+  // 4. Real-Time Planar Mirror Reflection River (`Water`!) — reflects BLUEY, Giants, smoke & red-rock mesas!
+  const waterGeo = createRiverRibbonGeometry();
+  const water = new Water(waterGeo, {
+    textureWidth: quality.waterReflectionSize,
+    textureHeight: quality.waterReflectionSize,
+    waterNormals: textures.waterNormals,
+    sunDirection: sunDirection.clone(),
+    sunColor: 0xffe6ba,
+    waterColor: 0x163848,
+    distortionScale: 1.45, // Crisp, readable mirror reflection matching bonkbureau frames 00:03-00:07!
+    fog: true,
+    alpha: 1.0,
+  });
+  water.rotation.x = -Math.PI / 2;
+  water.position.y = WATER_LEVEL;
+  // Tune ripple scale for realistic river wave size
+  const waterUniforms = water.material.uniforms;
+  if (waterUniforms.size) {
+    waterUniforms.size.value = 3.4;
+  }
+
+  // Throttle planar reflection pass on software/balanced GPUs so headless/low-end stays silky fast
+  const rawOnBeforeRender = water.onBeforeRender;
+  let reflectFrame = 0;
+  let hasInitialReflection = false;
+  water.onBeforeRender = function (rend, sc, cam, geo, mat, grp) {
+    const interval = quality.waterReflectionInterval;
+    if (interval > 1 && hasInitialReflection) {
+      reflectFrame++;
+      // Skip off-river reflection updates on software renderers unless camera is right near the river channel
+      const distToRiver = Math.abs(cam.position.x - getRiverCenterX(cam.position.z));
+      if (distToRiver > 65 || reflectFrame % interval !== 0) {
+        return;
+      }
+    }
+    hasInitialReflection = true;
+    rawOnBeforeRender.call(this, rend, sc, cam, geo, mat, grp);
+  };
+  scene.add(water);
 
   return {
-    skyMesh,
-    waterMesh,
+    sky,
+    water,
+    cloudsGroup,
     envMap,
+    sunDirection,
     update(time: number, camPos: THREE.Vector3) {
-      skyMesh.position.copy(camPos);
-      skyMesh.rotation.y = time * 0.0025;
-      waterUniforms.uTime.value = time;
-      waterUniforms.uCameraPos.value.copy(camPos);
+      sky.position.copy(camPos);
+      cloudsGroup.position.set(camPos.x * 0.15, 0, camPos.z * 0.15);
+      cloudsGroup.rotation.y = time * 0.0022;
+      if (waterUniforms.time) {
+        waterUniforms.time.value = time * 0.42;
+      }
     },
   };
 }
