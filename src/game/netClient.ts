@@ -13,6 +13,33 @@ export interface NetCallbacks {
   onShout(playerId: string, playerName: string, text: string): void;
 }
 
+/**
+ * Resolves the multiplayer WebSocket endpoint.
+ * On static hosts (like GitHub Pages *.github.io), returns null unless an explicit
+ * `?ws=wss://...` query parameter or `VITE_WS_URL` build env is provided, so static
+ * deployments run smoothly in SOLO + 12-AI POSSE mode with zero 404 console noise.
+ */
+function resolveWebSocketUrl(): string | null {
+  const params = new URLSearchParams(window.location.search);
+  const queryWs = params.get('ws');
+  if (queryWs && (queryWs.startsWith('ws://') || queryWs.startsWith('wss://'))) {
+    return queryWs;
+  }
+
+  const envWs = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_WS_URL;
+  if (envWs && (envWs.startsWith('ws://') || envWs.startsWith('wss://'))) {
+    return envWs;
+  }
+
+  const host = window.location.hostname.toLowerCase();
+  if (host.endsWith('.github.io') || window.location.protocol === 'file:') {
+    return null;
+  }
+
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/ws`;
+}
+
 export class FrontierNetClient {
   private ws: WebSocket | null = null;
   private reconnectTimer: number | null = null;
@@ -44,13 +71,21 @@ export class FrontierNetClient {
 
   connect(roomOverride?: string): void {
     if (roomOverride) {
-      this.roomId = roomOverride.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '') || 'FRONTIER1';
+      this.roomId =
+        roomOverride
+          .trim()
+          .toUpperCase()
+          .replace(/[^A-Z0-9_-]/g, '') || 'FRONTIER1';
     }
     this.closedManually = false;
     this.disconnectSocketOnly();
 
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${proto}//${window.location.host}/ws`;
+    const wsUrl = resolveWebSocketUrl();
+    if (!wsUrl) {
+      this.callbacks.onStatusChange('offline', this.roomId, 1);
+      return;
+    }
+
     this.callbacks.onStatusChange('connecting', this.roomId, 1);
 
     try {

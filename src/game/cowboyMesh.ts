@@ -14,7 +14,7 @@ export interface CowboyVisual {
     spinningLasso: boolean,
     ropeStartWorld: THREE.Vector3 | null,
     ropeEndWorld: THREE.Vector3 | null,
-    tension: number
+    tension: number,
   ): void;
   setLabel(text: string, color?: string): void;
   dispose(scene: THREE.Scene): void;
@@ -46,7 +46,7 @@ export function createCowboyVisual(
     labelColor?: string;
     hatColor?: string;
     shirtColor?: string;
-  } = {}
+  } = {},
 ): CowboyVisual {
   const root = new THREE.Group();
 
@@ -122,10 +122,7 @@ export function createCowboyVisual(
   rightArm.add(armMesh);
   root.add(rightArm);
 
-  const spinLoop = new THREE.Mesh(
-    new THREE.TorusGeometry(0.88, 0.045, 6, 20),
-    ropeMat
-  );
+  const spinLoop = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.045, 6, 20), ropeMat);
   spinLoop.rotation.x = Math.PI / 2;
   spinLoop.position.set(0.35, 2.68, 0.25);
   spinLoop.visible = false;

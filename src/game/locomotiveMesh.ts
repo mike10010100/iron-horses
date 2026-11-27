@@ -41,7 +41,7 @@ function buildSpokedWheel(
   radius: number,
   thickness: number,
   wheelMat: THREE.Material,
-  rimMat: THREE.Material
+  rimMat: THREE.Material,
 ): THREE.Group {
   const g = new THREE.Group();
   const rim = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, thickness, 16), rimMat);
@@ -51,7 +51,7 @@ function buildSpokedWheel(
 
   const hub = new THREE.Mesh(
     new THREE.CylinderGeometry(radius * 0.84, radius * 0.84, thickness * 1.08, 12),
-    wheelMat
+    wheelMat,
   );
   hub.rotation.z = Math.PI / 2;
   g.add(hub);
@@ -172,7 +172,7 @@ export function createLocomotiveVisual(genome: LocomotiveGenome): LocomotiveVisu
     // Aerodynamic nose cone!
     const nose = new THREE.Mesh(
       new THREE.SphereGeometry(1.0, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.55),
-      primaryMat
+      primaryMat,
     );
     nose.rotation.x = Math.PI / 2;
     nose.scale.set(1.02, 1.9, 1.1);
@@ -222,7 +222,7 @@ export function createLocomotiveVisual(genome: LocomotiveGenome): LocomotiveVisu
 
     const boiler = new THREE.Mesh(
       new THREE.CylinderGeometry(boilerRadius, boilerRadius * 1.03, boilerLen, 18),
-      primaryMat
+      primaryMat,
     );
     boiler.rotation.x = Math.PI / 2;
     boiler.position.set(0, 1.98, boilerZ);
@@ -233,7 +233,7 @@ export function createLocomotiveVisual(genome: LocomotiveGenome): LocomotiveVisu
     // Smokebox front cap (iron black)
     const smokebox = new THREE.Mesh(
       new THREE.CylinderGeometry(boilerRadius * 1.02, boilerRadius * 1.02, 1.05, 18),
-      ironMat
+      ironMat,
     );
     smokebox.rotation.x = Math.PI / 2;
     smokebox.position.set(0, 1.98, boilerZ + boilerLen * 0.5 - 0.3);
@@ -242,10 +242,7 @@ export function createLocomotiveVisual(genome: LocomotiveGenome): LocomotiveVisu
 
     // Brass boiler bands
     for (const bz of [-0.9, 0.1, 1.1]) {
-      const band = new THREE.Mesh(
-        new THREE.TorusGeometry(boilerRadius + 0.03, 0.045, 6, 20),
-        secondaryMat
-      );
+      const band = new THREE.Mesh(new THREE.TorusGeometry(boilerRadius + 0.03, 0.045, 6, 20), secondaryMat);
       band.position.set(0, 1.98, boilerZ + bz * L);
       bodyGroup.add(band);
     }

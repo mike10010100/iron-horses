@@ -36,7 +36,7 @@ export function getRiverCenterX(z: number): number {
 
 /** Half-width of the river at a given Z (wider in the Giant Basin!) */
 export function getRiverHalfWidth(z: number): number {
-  const basinWiden = Math.exp(-Math.pow((z + 68) / 48, 2)) * 18;
+  const basinWiden = Math.exp(-(((z + 68) / 48) ** 2)) * 18;
   return 15 + basinWiden;
 }
 
@@ -82,7 +82,7 @@ function mesaContribution(
   cz: number,
   rx: number,
   rz: number,
-  height: number
+  height: number,
 ): number {
   const dx = (x - cx) / rx;
   const dz = (z - cz) / rz;
@@ -161,7 +161,10 @@ export function isInWater(x: number, z: number): boolean {
   return getTerrainHeight(x, z) < WATER_LEVEL + 0.08;
 }
 
-export function getFairOvalTrackDistance(x: number, z: number): {
+export function getFairOvalTrackDistance(
+  x: number,
+  z: number,
+): {
   signedFromCenterline: number;
   angle: number;
   onTrack: boolean;

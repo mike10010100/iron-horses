@@ -22,7 +22,9 @@ export class SteamAudioEngine {
       }
       return;
     }
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return;
     this.ctx = new AudioCtx();
 
@@ -59,7 +61,7 @@ export class SteamAudioEngine {
     if (this.muted || !this.ctx || !this.noiseBuffer || this.ctx.state !== 'running') return;
     const absSpeed = Math.abs(speed);
     if (absSpeed < 1.2) return;
-    const chugsPerSec = Math.min(11, 2.2 + absSpeed * 0.28 / Math.max(0.8, Math.sqrt(scale)));
+    const chugsPerSec = Math.min(11, 2.2 + (absSpeed * 0.28) / Math.max(0.8, Math.sqrt(scale)));
     this.chugAccum += dt * chugsPerSec;
     if (this.chugAccum >= 1) {
       this.chugAccum -= 1;
@@ -95,7 +97,7 @@ export class SteamAudioEngine {
   playWhistle(pitch = 1.0, duration = 0.72): void {
     if (this.muted) return;
     this.unlock();
-    if (!this.ctx || this.ctx.state !== 'running') return;
+    if (this.ctx?.state !== 'running') return;
     const now = this.ctx.currentTime;
 
     // Classic 3-chime steam locomotive triad!
@@ -148,7 +150,7 @@ export class SteamAudioEngine {
   playBell(): void {
     if (this.muted) return;
     this.unlock();
-    if (!this.ctx || this.ctx.state !== 'running') return;
+    if (this.ctx?.state !== 'running') return;
     const now = this.ctx.currentTime;
     const freqs = [880, 1318, 2110];
     for (let i = 0; i < freqs.length; i++) {
@@ -191,7 +193,7 @@ export class SteamAudioEngine {
   playSuccessFanfare(): void {
     if (this.muted) return;
     this.unlock();
-    if (!this.ctx || this.ctx.state !== 'running') return;
+    if (this.ctx?.state !== 'running') return;
     const now = this.ctx.currentTime;
     const notes = [523.25, 659.25, 783.99, 1046.5];
     notes.forEach((f, idx) => {
@@ -227,14 +229,70 @@ export class SteamAudioEngine {
     const D5 = 587.33;
     const E5 = 659.25;
     const melody = [
-      E4, E4, E4, 0, E4, E4, E4, 0,
-      E4, E4, A4, 0, B4, 0, Cs5, 0,
-      E4, E4, E4, 0, E4, E4, A4, 0,
-      Cs5, 0, B4, 0, A4, 0, 0, 0,
-      E4, E4, E4, 0, E4, E4, A4, 0,
-      B4, 0, Cs5, 0, D5, 0, B4, 0,
-      E5, 0, Cs5, 0, B4, 0, A4, 0,
-      A4, 0, 0, 0, 0, 0, 0, 0,
+      E4,
+      E4,
+      E4,
+      0,
+      E4,
+      E4,
+      E4,
+      0,
+      E4,
+      E4,
+      A4,
+      0,
+      B4,
+      0,
+      Cs5,
+      0,
+      E4,
+      E4,
+      E4,
+      0,
+      E4,
+      E4,
+      A4,
+      0,
+      Cs5,
+      0,
+      B4,
+      0,
+      A4,
+      0,
+      0,
+      0,
+      E4,
+      E4,
+      E4,
+      0,
+      E4,
+      E4,
+      A4,
+      0,
+      B4,
+      0,
+      Cs5,
+      0,
+      D5,
+      0,
+      B4,
+      0,
+      E5,
+      0,
+      Cs5,
+      0,
+      B4,
+      0,
+      A4,
+      0,
+      A4,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
     ];
     this.musicStep = 0;
     this.musicTimer = window.setInterval(() => {

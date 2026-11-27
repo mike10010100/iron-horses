@@ -4,38 +4,47 @@
 
 Inspired by [@bonkbureau](https://www.instagram.com/bonkbureau/reel/DgOIq-3BgCS/)'s *"making trailers for games i wish existed"*.
 
-## What's Playable
+**Play in browser (GitHub Pages):** https://mike10010100.github.io/iron-horses/
 
-- **Lasso Wild Steam Trains**: Roam the sunlit Western prairie on foot, spin up your lasso (`SPACE` / Left-Click), rope wild trackless steam herds, and tame them in a tug-of-war rodeo.
-- **Tame & Ride Anywhere (with Tenders!)**: Hop onto `BLUEY` (your starter classic 4-4-0 with an articulated coal tender) or any tamed locomotive (`E`), ford reflective rivers with splash physics, ring the brass bell (`H`), and fire steam whistle boosts (`SPACE`).
+## Features
+
+- **Tug-of-War Lasso Rodeo**: Roam the sunlit prairie on foot, wind up & throw your lasso (`SPACE` / Left-Click), reel rapidly during **Boiler Cooling** windows, and give slack during **Steam Surges** so your rope doesn't snap! Dodge charging cowcatchers!
+- **Coal & Water Boiler Survival**: Locomotives burn coal and water under steam. Splash through the reflective river to **automatically scoop water**, harvest glowing **Anthracite Coal Veins** (including rich **Apex Summit Veins** perched atop the Red-Rock Mesas!), or pull into the Ranch Water Tower for a free full refill.
 - **Distinct Breeds & Living Ecology**:
-  - **Western 4-4-0s** grazing in open prairie herds
-  - **Mesa Cog Climbers** with spinning underside rack gears that scale steep red-rock Monument Valley cliffs
+  - **Western 4-4-0s** (starting with `BLUEY` + articulated coal tender) grazing in open prairie herds
+  - **Mesa Cog Climbers** with spinning underside rack gears that climb steep red-rock sandstone cliffs to reach summit coal
   - **Art Deco Streamliners** hunting slower classic breeds in fast packs across the eastern savanna
-  - **Colossal Giant Leviathans** wading through the northwestern river basin
-- **12-Player Giant Capture (Multiplayer + AI Posse Backfill)**: Share a room URL (`?room=FRONTIER1`) so up to 12 friends can rope a Giant Leviathan together over WebSockets — or press `P` solo to rally AI cowboy wranglers who form a 12-rope circle around the Giant!
-- **County Fair 3-Lap Oval Derby**: Ride into the fairgrounds (white rails, red-roofed announcer booth, cheering grandstands, spinning Ferris wheel) and press `R` to race 5 rival locomotives for prize gold & trophies.
-- **Cross-Breeding Corral**: Open the Breeding Corral (`B`) to cross-breed any two tamed locomotives into a hybrid with inherited anatomy (cog gears, streamline cowl, tender, spoked wheels), blended livery, custom nameplate, and hybrid vigor stats.
-- **Procedural Steam Audio**: Synthesized speed-synced chugging, breed-pitched 3-chime steam whistles, brass bell, and a William Tell Overture finale race fanfare.
+  - **Colossal Giant Leviathans** wading through the river basin (high-power engines smash straight through prairie boulders!)
+- **12-Wrangler Giant Capture**: Share a room URL (`?room=FRONTIER1`) when self-hosting `npm start` for live WebSocket multiplayer — or press `P` solo (including on GitHub Pages) to rally AI cowboys into a full 12-rope circle around a Giant!
+- **County Fair 3-Lap Oval Derby**: Enter the fairgrounds (white rails, red-roofed announcer booth, cheering grandstands, spinning Ferris wheel) and press `R` to race 5 rival locomotives for gold & trophies.
+- **Cross-Breeding Corral & Ranch Gear Shop**: Mix any two breeds (`B`) into a Gen-2+ hybrid with inherited anatomy, blended livery, and hybrid vigor — and spend your winnings on **Braided Rawhide / Steel Cable** lassos and **Superheater / Turbo** boilers!
+- **Procedural Steam Audio & Soft Volumetric Smoke**: Synthesized speed-synced chugging, breed-pitched 3-chime whistles, brass bell (`H`), Rossini *William Tell Overture* finale fanfare, and soft painted smoke plumes.
 
 ## Running Locally
 
 ```bash
 npm install
+
+# Hot-reloading dev mode (Vite on :5173 + WS server on :8787)
 npm run dev
-```
 
-- Web client (Vite dev server): `http://localhost:5173`
-- WebSocket multiplayer server: `http://localhost:8787` (automatically proxied via `/ws`)
-
-### Production Build & Single-Port Server
-
-```bash
+# Or build & serve single-port production game + WebSocket multiplayer on :8787
 npm run build
 npm start
 ```
 
-Serves both the built 3D client and live WebSocket multiplayer on `http://0.0.0.0:8787` (override with `PORT=...`).
+> Want live multiplayer while playing the GitHub Pages build? Pass `?ws=wss://your-ws-host/ws` in the URL (or set `VITE_WS_URL` at build time).
+
+## Quality Gates & Tests
+
+```bash
+npm run lint       # Biome lint & formatting check
+npm run format     # Auto-format with Biome
+npm run typecheck  # Strict TypeScript check
+npm test           # Vitest unit & 200-case genetics property suite
+npm run test:e2e   # Real headless Chromium WebGL + 2-client WebSocket E2E suite
+npm run check      # Runs lint + typecheck + unit tests + production build
+```
 
 ## Controls
 
@@ -43,11 +52,11 @@ Serves both the built 3D client and live WebSocket multiplayer on `http://0.0.0.
 | --- | --- |
 | `WASD` / Arrows | Move cowboy on foot / Throttle & steer mounted locomotive |
 | `Shift` | Sprint on foot |
-| `SPACE` / Left-Click | Hold & release to throw lasso; tap to cinch roped train; Whistle Boost when riding |
+| `SPACE` / Left-Click | Hold & release to throw lasso; tap during Cooling to reel; Whistle Boost when riding |
 | `E` | Mount / Dismount active locomotive |
 | `P` | Rally 12-Wrangler Posse on a nearby Giant Leviathan |
 | `H` | Ring brass bell |
 | `R` | Start 3-Lap County Fair Derby (when at County Fairgrounds) |
-| `B` / `Tab` | Open Cross-Breeding Corral / Stable |
+| `B` / `Tab` | Open Ranch Corral (Stable / Cross-Breed / Gear Shop / Posse Room) |
 | `1–9` | Quick-switch active mount from Stable |
 | `C` / Scroll Wheel | Cycle camera mode (Auto / Top-Down / Follow / Cinematic) & zoom |

@@ -1,35 +1,36 @@
 import * as THREE from 'three';
+import { breedLocomotives, createStarterBluey, createWildGenome } from '../../shared/genetics';
+import type { BreedId, LocomotiveGenome, RemotePlayerState, SyncedGiantState } from '../../shared/types';
 import {
-  breedLocomotives,
-  createStarterBluey,
-  createWildGenome,
-} from '../../shared/genetics';
-import type {
-  BreedId,
-  LocomotiveGenome,
-  RemotePlayerState,
-  SyncedGiantState,
-} from '../../shared/types';
+  BOILER_TIERS,
+  getBoilerBurnMultiplier,
+  getBoostDuration,
+  getLassoRange,
+  getLassoReelMultiplier,
+  getLassoSurgeResistance,
+  LASSO_TIERS,
+} from '../../shared/upgrades';
 import { SteamAudioEngine } from './audio';
-import { createCowboyVisual, type CowboyVisual } from './cowboyMesh';
+import { type CowboyVisual, createCowboyVisual } from './cowboyMesh';
 import { createLocomotiveVisual, type LocomotiveVisual } from './locomotiveMesh';
 import { FrontierNetClient } from './netClient';
 import { ParticleSystem } from './particles';
 import {
-  FAIR_OVAL,
-  LANDMARKS,
-  WATER_LEVEL,
-  WORLD_HALF_SIZE,
   createTerrainMesh,
+  FAIR_OVAL,
   getBiomeAt,
   getTerrainHeight,
   getTerrainNormal,
   getTerrainSlopeDeg,
   isInWater,
+  LANDMARKS,
+  WATER_LEVEL,
+  WORLD_HALF_SIZE,
 } from './terrain';
-import { populateWorldProps, type AnimatedWorldHandles } from './worldProps';
+import { type AnimatedWorldHandles, populateWorldProps } from './worldProps';
 
 export type CameraMode = 'auto' | 'topdown' | 'follow' | 'cinematic';
+export type RodeoPhase = 'cooling' | 'surging';
 
 export interface WildTrainEntity {
   id: string;
@@ -47,12 +48,14 @@ export interface WildTrainEntity {
   targetYaw: number;
   aiTimer: number;
   preyId: string | null;
-  tameProgress: number; // 0..100
-  wildSpirit: number; // 0..100
+  tameProgress: number;
+  wildSpirit: number;
   isGiant: boolean;
   requiredWranglers: number;
   syncedByServer: boolean;
   steamTimer: number;
+  rodeoPhase: RodeoPhase;
+  rodeoPhaseTimer: number;
 }
 
 interface AiWranglerEntity {
@@ -115,6 +118,7 @@ export interface LassoSnapshot {
   targetIsGiant: boolean;
   tameProgress: number;
   tension: number; // 0..1
+  phase: RodeoPhase;
   activeWranglers: number;
   requiredWranglers: number;
   canRallyPosse: boolean;
@@ -126,6 +130,12 @@ export interface HudSnapshot {
   speedKmh: number;
   slopeDeg: number;
   inWater: boolean;
+  refillingWater: boolean;
+  boilerCoal: number;
+  boilerWater: number;
+  lowFuel: boolean;
+  lassoTier: number;
+  boilerTier: number;
   canClimbCurrentSlope: boolean;
   cameraMode: CameraMode;
   gold: number;
@@ -150,6 +160,7 @@ export interface HudSnapshot {
   musicEnabled: boolean;
   coords: { x: number; z: number };
   wildCounts: { classic: number; climber: number; streamliner: number; giant: number };
+  coalVeinsAvailable: number;
 }
 
 const STORAGE_KEY = 'iron-horses-save-v1';
@@ -159,11 +170,24 @@ interface SavedProgress {
   trophies: number;
   stable: LocomotiveGenome[];
   activeMountIndex: number;
+  lassoTier?: number;
+  boilerTier?: number;
+  boilerCoal?: number;
+  boilerWater?: number;
 }
 
 const POSSE_NAMES = [
-  'TEX', 'DUKE', 'CALAMITY', 'WYATT', 'SADIE', 'BOONE',
-  'LAREDO', 'CISCO', 'COLT', 'MAVERICK', 'PECOS',
+  'TEX',
+  'DUKE',
+  'CALAMITY',
+  'WYATT',
+  'SADIE',
+  'BOONE',
+  'LAREDO',
+  'CISCO',
+  'COLT',
+  'MAVERICK',
+  'PECOS',
 ];
 
 const POSSE_HATS = ['#5e3820', '#2b2b30', '#8c4b27', '#a8834d', '#6e2820', '#4a3d31'];
@@ -179,16 +203,19 @@ export class IronHorsesEngine {
   public audio: SteamAudioEngine;
   private net: FrontierNetClient;
 
-  // Player cowboy & active parked/ridden mount
+  // Player cowboy & knockback tumble state
   private playerCowboy: CowboyVisual;
   private playerX = LANDMARKS.spawn.x;
   private playerY = 0;
   private playerZ = LANDMARKS.spawn.z;
   private playerYaw = Math.PI;
   private playerSpeed = 0;
+  private knockbackVx = 0;
+  private knockbackVz = 0;
+  private knockbackTimer = 0;
   private mounted = false;
 
-  // Stable & Active Mount in world
+  // Stable, Boiler Survival & Upgrades
   private stable: LocomotiveGenome[] = [];
   private activeMountIndex = 0;
   private mountVisual!: LocomotiveVisual;
@@ -200,8 +227,15 @@ export class IronHorsesEngine {
   private mountTurnRate = 0;
   private mountBoostTimer = 0;
   private mountSteamTimer = 0;
+  private mountHopTimer = 0;
+
   private gold = 150;
   private trophies = 0;
+  private boilerCoal = 100;
+  private boilerWater = 100;
+  private lassoTier = 1;
+  private boilerTier = 1;
+  private ranchRefillNotified = false;
 
   // Wild Ecosystem Trains
   private wildTrains: WildTrainEntity[] = [];
@@ -233,10 +267,10 @@ export class IronHorsesEngine {
   private playerRacePrevAngle = 0;
   private playerRaceProgress = 0;
 
-  // Lasso State
+  // Lasso Rodeo State
   private lassoWinding = false;
   private lassoTargetId: string | null = null;
-  private lassoTension = 0.45;
+  private lassoTension = 0.28;
   private lassoRopeLength = 15;
   private lassoTargetRing: THREE.Mesh;
 
@@ -271,7 +305,7 @@ export class IronHorsesEngine {
   private hudAccum = 0;
   private onHudUpdate: (snap: HudSnapshot) => void;
 
-  // Temp vectors to avoid GC churn
+  // Temp vectors
   private tmpVecA = new THREE.Vector3();
   private tmpVecB = new THREE.Vector3();
   private tmpNormal = new THREE.Vector3();
@@ -282,7 +316,6 @@ export class IronHorsesEngine {
     this.canvas = canvas;
     this.onHudUpdate = onHudUpdate;
 
-    // WebGL Renderer tuned for crisp sunlit shadows & smooth framerate
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -297,7 +330,6 @@ export class IronHorsesEngine {
 
     this.camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.5, 950);
 
-    // Golden-Hour Wild West Lighting (matching the sunny prairie shadows in the reel!)
     const hemi = new THREE.HemisphereLight('#d6eeff', '#877647', 0.92);
     this.scene.add(hemi);
 
@@ -315,7 +347,6 @@ export class IronHorsesEngine {
     sun.shadow.bias = -0.0004;
     this.scene.add(sun);
 
-    // Terrain, World Landmarks, and Particles
     const terrain = createTerrainMesh();
     this.scene.add(terrain);
     this.worldProps = populateWorldProps(this.scene);
@@ -325,19 +356,21 @@ export class IronHorsesEngine {
     this.corralShowcase = new THREE.Group();
     this.scene.add(this.corralShowcase);
 
-    // Highlight ring under the currently lockable / roped wild train
     this.lassoTargetRing = new THREE.Mesh(
       new THREE.RingGeometry(2.6, 3.25, 28),
-      new THREE.MeshBasicMaterial({ color: '#ffd63b', side: THREE.DoubleSide, transparent: true, opacity: 0.78 })
+      new THREE.MeshBasicMaterial({
+        color: '#ffd63b',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.78,
+      }),
     );
     this.lassoTargetRing.rotation.x = -Math.PI / 2;
     this.lassoTargetRing.visible = false;
     this.scene.add(this.lassoTargetRing);
 
-    // Load saved stable or start with starter BLUEY (classic 4-4-0 with tender!)
     this.loadProgress();
 
-    // Spawn player cowboy + starter mount
     this.playerCowboy = createCowboyVisual(this.scene, {
       label: 'YOU',
       labelColor: '#ffd63b',
@@ -349,13 +382,11 @@ export class IronHorsesEngine {
     this.scene.add(this.playerCowboy.root);
 
     this.rebuildMountVisual();
-
-    // Populate Living Frontier Ecology!
     this.spawnInitialEcology();
 
-    // Connect Multiplayer WebSocket Room (with graceful offline fallback!)
     const params = new URLSearchParams(window.location.search);
-    this.roomId = (params.get('room') || 'FRONTIER1').toUpperCase().replace(/[^A-Z0-9_-]/g, '') || 'FRONTIER1';
+    this.roomId =
+      (params.get('room') || 'FRONTIER1').toUpperCase().replace(/[^A-Z0-9_-]/g, '') || 'FRONTIER1';
     const playerName = params.get('name') || `WRANGLER-${Math.floor(100 + Math.random() * 899)}`;
 
     this.net = new FrontierNetClient(this.roomId, playerName, '#693c21', {
@@ -394,6 +425,14 @@ export class IronHorsesEngine {
           this.activeMountIndex = Math.max(0, Math.min(parsed.activeMountIndex || 0, this.stable.length - 1));
           this.gold = typeof parsed.gold === 'number' ? parsed.gold : 150;
           this.trophies = typeof parsed.trophies === 'number' ? parsed.trophies : 0;
+          this.lassoTier =
+            typeof parsed.lassoTier === 'number' ? Math.max(1, Math.min(3, parsed.lassoTier)) : 1;
+          this.boilerTier =
+            typeof parsed.boilerTier === 'number' ? Math.max(1, Math.min(3, parsed.boilerTier)) : 1;
+          this.boilerCoal =
+            typeof parsed.boilerCoal === 'number' ? Math.max(15, Math.min(100, parsed.boilerCoal)) : 100;
+          this.boilerWater =
+            typeof parsed.boilerWater === 'number' ? Math.max(15, Math.min(100, parsed.boilerWater)) : 100;
           return;
         }
       }
@@ -404,6 +443,10 @@ export class IronHorsesEngine {
     this.activeMountIndex = 0;
     this.gold = 150;
     this.trophies = 0;
+    this.lassoTier = 1;
+    this.boilerTier = 1;
+    this.boilerCoal = 100;
+    this.boilerWater = 100;
   }
 
   private saveProgress(): void {
@@ -413,6 +456,10 @@ export class IronHorsesEngine {
         trophies: this.trophies,
         stable: this.stable,
         activeMountIndex: this.activeMountIndex,
+        lassoTier: this.lassoTier,
+        boilerTier: this.boilerTier,
+        boilerCoal: Math.round(this.boilerCoal),
+        boilerWater: Math.round(this.boilerWater),
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     } catch {
@@ -433,34 +480,42 @@ export class IronHorsesEngine {
   }
 
   private spawnInitialEcology(): void {
-    // 1. Starter Wild Classic 4-4-0 Herd right across the prairie in front of spawn! (00:00-00:02)
     const prairieSpots: [number, number][] = [
-      [-6, 12], [2, 8], [10, 4], [-14, 2], [6, -12], [-22, 18], [26, 20],
+      [-6, 12],
+      [2, 8],
+      [10, 4],
+      [-14, 2],
+      [6, -12],
+      [-22, 18],
+      [26, 20],
     ];
     prairieSpots.forEach(([x, z], idx) => {
       this.spawnWildTrain('classic', x, z, `wild-classic-${idx}`);
     });
 
-    // 2. Mountain Cliff-Climber Flock right on the North Red-Rock Terraced Mesa! (00:08-00:09)
     const cliffSpots: [number, number][] = [
-      [14, -128], [28, -135], [40, -124], [22, -152], [35, -144],
+      [14, -128],
+      [28, -135],
+      [40, -124],
+      [22, -152],
+      [35, -144],
     ];
     cliffSpots.forEach(([x, z], idx) => {
       this.spawnWildTrain('climber', x, z, `wild-climber-${idx}`);
     });
 
-    // 3. Fast Streamliner Predator Pack + slower Classic prey on the East Savanna! (00:10-00:11)
     const predSpots: [number, number][] = [
-      [118, -32], [128, -22], [110, -16], [142, -38],
+      [118, -32],
+      [128, -22],
+      [110, -16],
+      [142, -38],
     ];
     predSpots.forEach(([x, z], idx) => {
       this.spawnWildTrain('streamliner', x, z, `wild-streamliner-${idx}`);
     });
-    // Prey engines on savanna flats for pack hunting spectacle!
     this.spawnWildTrain('classic', 132, -8, 'wild-prey-0');
     this.spawnWildTrain('classic', 148, 6, 'wild-prey-1');
 
-    // 4. Colossal Giant Leviathans wading in Giant Basin & Western River Flats! (00:05-00:07, 00:12-00:14)
     const g1 = createWildGenome('giant');
     g1.name = 'IRON LEVIATHAN';
     const g2 = createWildGenome('giant');
@@ -474,7 +529,7 @@ export class IronHorsesEngine {
     x: number,
     z: number,
     fixedId?: string,
-    overrideGenome?: LocomotiveGenome
+    overrideGenome?: LocomotiveGenome,
   ): WildTrainEntity {
     const genome = overrideGenome ?? createWildGenome(breed);
     const visual = createLocomotiveVisual(genome);
@@ -513,6 +568,8 @@ export class IronHorsesEngine {
       requiredWranglers: isGiant ? 12 : 1,
       syncedByServer: false,
       steamTimer: Math.random() * 0.4,
+      rodeoPhase: 'cooling',
+      rodeoPhaseTimer: 3.2,
     };
     this.wildTrains.push(entity);
     return entity;
@@ -539,7 +596,6 @@ export class IronHorsesEngine {
 
   private onKeyDown = (e: KeyboardEvent): void => {
     if (this.uiBlocked) return;
-    // Allow typing inside input fields without triggering game hotkeys
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
 
@@ -568,7 +624,7 @@ export class IronHorsesEngine {
         this.startCountyFairRace();
       }
     } else if (code.startsWith('Digit')) {
-      const idx = parseInt(code.replace('Digit', ''), 10) - 1;
+      const idx = Number.parseInt(code.replace('Digit', ''), 10) - 1;
       if (idx >= 0 && idx < this.stable.length) {
         this.selectMount(idx);
       }
@@ -611,12 +667,41 @@ export class IronHorsesEngine {
 
   // ==================== PUBLIC PLAYER ACTIONS ====================
 
+  buyUpgrade(kind: 'lasso' | 'boiler'): boolean {
+    if (kind === 'lasso') {
+      const next = LASSO_TIERS.find((t) => t.tier === this.lassoTier + 1);
+      if (!next || this.gold < next.cost) return false;
+      this.gold -= next.cost;
+      this.lassoTier = next.tier;
+      this.saveProgress();
+      this.audio.playSuccessFanfare();
+      this.showToast(`Upgraded Lasso to ${next.name}!`);
+      return true;
+    }
+    const next = BOILER_TIERS.find((t) => t.tier === this.boilerTier + 1);
+    if (!next || this.gold < next.cost) return false;
+    this.gold -= next.cost;
+    this.boilerTier = next.tier;
+    this.boilerCoal = 100;
+    this.boilerWater = 100;
+    this.saveProgress();
+    this.audio.playSuccessFanfare();
+    this.showToast(`Installed ${next.name}! Boiler topped off!`);
+    return true;
+  }
+
   triggerSteamBoost(): void {
     if (!this.mounted) return;
+    if (this.boilerCoal < 4 || this.boilerWater < 4) {
+      this.showToast('Boiler too dry/empty for Boost! Ford the river for water or harvest a Coal Vein!');
+      return;
+    }
     const genome = this.stable[this.activeMountIndex]!;
-    this.mountBoostTimer = 1.35;
+    this.mountBoostTimer = getBoostDuration(this.boilerTier);
+    const burn = getBoilerBurnMultiplier(this.boilerTier);
+    this.boilerCoal = Math.max(0, this.boilerCoal - 5 * burn);
+    this.boilerWater = Math.max(0, this.boilerWater - 4 * burn);
     this.audio.playWhistle(genome.whistlePitch, 0.72);
-    // Burst steam puff!
     const tip = this.mountVisual.getWorldSmokestackTip(this.tmpVecA);
     for (let i = 0; i < 6; i++) {
       this.particles.emit(
@@ -627,7 +712,7 @@ export class IronHorsesEngine {
         (Math.random() - 0.5) * 1.4,
         3.5 + Math.random() * 2.0,
         (Math.random() - 0.5) * 1.4,
-        genome.scale * 1.25
+        genome.scale * 1.25,
       );
     }
   }
@@ -640,7 +725,6 @@ export class IronHorsesEngine {
     if (this.mounted) {
       this.mounted = false;
       this.mountSpeed *= 0.25;
-      // Place cowboy neatly beside the cab!
       const sideX = Math.cos(this.mountYaw) * (3.2 * this.stable[this.activeMountIndex]!.scale);
       const sideZ = -Math.sin(this.mountYaw) * (3.2 * this.stable[this.activeMountIndex]!.scale);
       this.playerX = this.mountX + sideX;
@@ -654,7 +738,6 @@ export class IronHorsesEngine {
 
     const dist = Math.hypot(this.playerX - this.mountX, this.playerZ - this.mountZ);
     if (dist > 14 * Math.max(1, this.stable[this.activeMountIndex]!.scale)) {
-      // Whistle to summon your active mount right next to you like a loyal iron horse!
       const active = this.stable[this.activeMountIndex]!;
       this.mountX = this.playerX - Math.sin(this.playerYaw) * 6;
       this.mountZ = this.playerZ - Math.cos(this.playerYaw) * 6;
@@ -665,7 +748,9 @@ export class IronHorsesEngine {
       this.showToast(`Whistled for ${active.name}! Mounted up!`);
     } else {
       this.audio.playWhistle(this.stable[this.activeMountIndex]!.whistlePitch, 0.5);
-      this.showToast(`Mounted ${this.stable[this.activeMountIndex]!.name}! [WASD] Drive · [SPACE] Whistle Boost`);
+      this.showToast(
+        `Mounted ${this.stable[this.activeMountIndex]!.name}! [WASD] Drive · [SPACE] Whistle Boost`,
+      );
     }
 
     this.releaseActiveLasso();
@@ -678,7 +763,6 @@ export class IronHorsesEngine {
     if (index < 0 || index >= this.stable.length) return;
     if (index === this.activeMountIndex) return;
     this.activeMountIndex = index;
-    // Place the newly selected locomotive right where the old mount was (or near player)
     if (!this.mounted) {
       this.mountX = this.playerX + 5;
       this.mountZ = this.playerZ + 4;
@@ -726,7 +810,7 @@ export class IronHorsesEngine {
         z: LANDMARKS.riverFord.z,
         yaw: -Math.PI / 2,
         label: 'RED-ROCK RIVER FORD',
-        sub: 'Splash straight across the shallow river!',
+        sub: 'Splash through the shallow river to refill Boiler Water!',
         autoMount: true,
       };
     } else if (key === 'cliffs') {
@@ -735,7 +819,7 @@ export class IronHorsesEngine {
         z: -102,
         yaw: Math.PI,
         label: 'MESA CLIFFS',
-        sub: 'Lasso a Cog Climber — or scale the vertical red-rock terraces!',
+        sub: 'Tame a Cog Climber to reach rich Apex Coal Veins on the summit!',
       };
     } else if (key === 'giants') {
       dest = {
@@ -760,7 +844,7 @@ export class IronHorsesEngine {
         z: LANDMARKS.ranchCorral.z - 19,
         yaw: 0,
         label: 'IRON HORSE RANCH',
-        sub: 'Open the Breeding Corral [B] to mix two breeds into a hybrid!',
+        sub: 'Free Coal & Water refill · Breed Hybrids & Buy Gear [B]!',
       };
     }
 
@@ -790,19 +874,36 @@ export class IronHorsesEngine {
     this.showBanner(dest.label, dest.sub, 3.6);
   }
 
-  // ==================== LASSO & 12-WRANGLER GIANT RODEO ====================
+  // ==================== LASSO TUG-OF-WAR & 12-WRANGLER GIANT RODEO ====================
 
   private handleLassoPress(): void {
     if (this.lassoTargetId) {
-      // Already roped — tapping Space/Click gives a strong rodeo cinch pull!
       const target = this.wildTrains.find((t) => t.id === this.lassoTargetId);
       if (target) {
         const wranglers = this.countWranglersOn(target);
         const eff = target.isGiant ? wranglers / target.requiredWranglers : 1.0;
-        const cinch = target.isGiant ? 2.4 * eff : 6.8;
-        target.tameProgress = Math.min(100, target.tameProgress + cinch);
-        this.lassoTension = Math.min(0.95, this.lassoTension + 0.12);
-        this.audio.playLassoThrow();
+        const reelMult = getLassoReelMultiplier(this.lassoTier);
+        const surgeRes = getLassoSurgeResistance(this.lassoTier);
+
+        if (target.rodeoPhase === 'surging') {
+          // Pulling during a Steam Surge spikes rope tension sharply — respect the surge or snap!
+          this.lassoTension = Math.min(1.0, this.lassoTension + 0.24 * surgeRes);
+          const cinch = (target.isGiant ? 0.9 * eff : 2.1) * reelMult;
+          target.tameProgress = Math.min(100, target.tameProgress + cinch);
+          this.audio.playLassoThrow();
+          if (this.lassoTension >= 0.99) {
+            this.showToast('SNAP! Pulled too hard during a Steam Surge! Upgrade your Lasso or give slack!');
+            this.releaseActiveLasso();
+            return;
+          }
+        } else {
+          // BOILER COOLING window — reel in huge progress safely!
+          const cinch = (target.isGiant ? 2.8 * eff : 8.5) * reelMult;
+          target.tameProgress = Math.min(100, target.tameProgress + cinch);
+          this.lassoTension = Math.min(0.82, this.lassoTension + 0.04 * surgeRes);
+          this.audio.playLassoThrow();
+        }
+
         const anchor = target.visual.getWorldLassoAnchor(this.tmpVecA);
         for (let i = 0; i < 4; i++) {
           this.particles.emit(
@@ -813,7 +914,7 @@ export class IronHorsesEngine {
             (Math.random() - 0.5) * 4,
             2 + Math.random() * 3,
             (Math.random() - 0.5) * 4,
-            1
+            1,
           );
         }
         if (target.tameProgress >= 100) {
@@ -827,18 +928,24 @@ export class IronHorsesEngine {
 
   private releaseLassoThrow(): void {
     this.lassoWinding = false;
-    const candidate = this.findNearestWildTrain(30);
+    const range = getLassoRange(this.lassoTier);
+    const candidate = this.findNearestWildTrain(range);
     this.audio.playLassoThrow();
 
     if (!candidate) {
-      this.showToast('No wild steam train within lasso range! Move closer.');
+      this.showToast(`No wild steam train within ${range}m lasso range! Move closer.`);
       return;
     }
 
     this.lassoTargetId = candidate.id;
     candidate.aiState = 'roped';
-    this.lassoTension = 0.5;
-    this.lassoRopeLength = Math.max(11, Math.min(24, Math.hypot(candidate.x - this.playerX, candidate.z - this.playerZ)));
+    candidate.rodeoPhase = 'cooling';
+    candidate.rodeoPhaseTimer = candidate.genome.breed === 'streamliner' ? 2.4 : 3.2;
+    this.lassoTension = 0.25;
+    this.lassoRopeLength = Math.max(
+      11,
+      Math.min(range - 4, Math.hypot(candidate.x - this.playerX, candidate.z - this.playerZ)),
+    );
 
     this.audio.playWhistle(candidate.genome.whistlePitch, 0.8);
 
@@ -846,12 +953,12 @@ export class IronHorsesEngine {
       this.showBanner(
         `ROPED GIANT: ${candidate.genome.name}!`,
         'PRESS [P] TO RALLY 12 WRANGLERS & BRING IT DOWN!',
-        4.2
+        4.2,
       );
       this.audio.startGallopFanfare();
       this.net.sendGiantPull(candidate.id, true, this.countAiPosseOn(candidate.id));
     } else {
-      this.showToast(`Roped ${candidate.genome.name}! Pull opposite & tap [SPACE / CLICK] to tame!`);
+      this.showToast(`Roped ${candidate.genome.name}! Tap [SPACE] while COOLING — hold off during SURGES!`);
     }
   }
 
@@ -864,22 +971,18 @@ export class IronHorsesEngine {
         this.net.sendGiantPull(prev.id, false, 0);
         this.audio.stopFanfare();
       } else {
-        prev.aiState = prev.genome.breed === 'climber' ? 'climb' : prev.genome.breed === 'streamliner' ? 'hunt' : 'graze';
+        prev.aiState =
+          prev.genome.breed === 'climber' ? 'climb' : prev.genome.breed === 'streamliner' ? 'hunt' : 'graze';
       }
     }
     this.lassoTargetId = null;
     this.lassoWinding = false;
   }
 
-  /**
-   * Iconic 12-player Giant Capture (00:12-00:14):
-   * Rallies AI cowboy wranglers to fill all remaining slots up to 12 total wranglers
-   * surrounding the Giant Leviathan in a circle with 12 taut ropes!
-   */
   rallyPosseOnNearbyGiant(): void {
     const giant =
       (this.lassoTargetId && this.wildTrains.find((t) => t.id === this.lassoTargetId && t.isGiant)) ||
-      this.wildTrains.find((t) => t.isGiant && Math.hypot(t.x - this.playerX, t.z - this.playerZ) < 62);
+      this.wildTrains.find((t) => t.isGiant && Math.hypot(t.x - this.playerX, t.z - this.playerZ) < 64);
 
     if (!giant) {
       this.showToast('Get near a Giant Leviathan in the Giant Basin to rally a 12-Wrangler Posse!');
@@ -890,15 +993,16 @@ export class IronHorsesEngine {
       this.toggleMount();
     }
 
-    // Automatically rope the giant if not already roped!
     if (this.lassoTargetId !== giant.id) {
       this.lassoTargetId = giant.id;
       giant.aiState = 'roped';
+      giant.rodeoPhase = 'cooling';
+      giant.rodeoPhaseTimer = 4.0;
+      this.lassoTension = 0.32;
       this.lassoRopeLength = 22;
       this.audio.playWhistle(giant.genome.whistlePitch, 0.95);
     }
 
-    // Count live remote players also roping this giant
     let remoteOnGiant = 0;
     this.remotePlayers.forEach((rp) => {
       if (rp.lassoActive && rp.lassoTargetId === giant.id) remoteOnGiant++;
@@ -908,7 +1012,6 @@ export class IronHorsesEngine {
     this.clearAiPosse();
 
     for (let i = 0; i < neededAi; i++) {
-      // Distribute 11 AI wranglers evenly around the remaining 11 positions of the 12-point circle!
       const ringAngle = ((i + 1) / 12) * Math.PI * 2;
       const ringRadius = 21 + (i % 2) * 2.2;
       const sx = giant.x + Math.cos(ringAngle) * (ringRadius + 10);
@@ -940,7 +1043,7 @@ export class IronHorsesEngine {
     this.audio.startGallopFanfare();
     this.net.sendGiantPull(giant.id, true, this.aiPosse.length);
     this.net.sendShout('YEEHAW! 12 WRANGLERS ON THE GIANT!');
-    this.showBanner('12-WRANGLER POSSE RALLIED!', 'HOLD STEADY & TAP [SPACE / CLICK] TO BRING DOWN THE GIANT!', 4.2);
+    this.showBanner('12-WRANGLER POSSE RALLIED!', 'HOLD STEADY & REEL DURING COOLING WINDOWS!', 4.2);
   }
 
   private clearAiPosse(): void {
@@ -979,21 +1082,21 @@ export class IronHorsesEngine {
       this.net.sendGiantPull(target.id, false, 0);
     }
 
-    // Add to player's stable & save!
     const tamedGenome: LocomotiveGenome = { ...target.genome };
     this.stable.push(tamedGenome);
     this.activeMountIndex = this.stable.length - 1;
     this.gold += target.isGiant ? 500 : 100;
+    this.boilerCoal = 100;
+    this.boilerWater = 100;
 
-    // Immediately swap active mount visual right where the train was tamed!
     this.mountX = target.x;
     this.mountZ = target.z;
     this.mountYaw = target.yaw;
     this.mountSpeed = 0;
+    this.mountHopTimer = 0.9;
     this.rebuildMountVisual();
     this.saveProgress();
 
-    // Celebration steam burst + fanfare!
     for (let i = 0; i < 16; i++) {
       this.particles.emit(
         'heart',
@@ -1003,7 +1106,7 @@ export class IronHorsesEngine {
         (Math.random() - 0.5) * 4,
         2.5 + Math.random() * 3,
         (Math.random() - 0.5) * 4,
-        target.isGiant ? 1.8 : 1.0
+        target.isGiant ? 1.8 : 1.0,
       );
     }
 
@@ -1012,22 +1115,24 @@ export class IronHorsesEngine {
     this.showBanner(
       `TAMED ${tamedGenome.name}!`,
       `${tamedGenome.speciesTitle} added to your Stable (+$${target.isGiant ? 500 : 100}) · Press [E] to Ride!`,
-      4.8
+      4.8,
     );
 
-    // Respawn a fresh wild locomotive in that breed's territory after 18s so the frontier stays teeming!
     const breed = target.genome.breed === 'hybrid' ? 'classic' : target.genome.breed;
     const hx = target.homeX;
     const hz = target.homeZ;
     const origId = target.isGiant ? target.id : undefined;
-    window.setTimeout(() => {
-      if (!this.wildTrains.some((w) => origId && w.id === origId)) {
-        this.spawnWildTrain(breed, hx, hz, origId);
-      }
-    }, target.isGiant ? 25000 : 16000);
+    window.setTimeout(
+      () => {
+        if (!this.wildTrains.some((w) => origId && w.id === origId)) {
+          this.spawnWildTrain(breed, hx, hz, origId);
+        }
+      },
+      target.isGiant ? 25000 : 16000,
+    );
   }
 
-  // ==================== COUNTY FAIR OVAL RACING (00:15-00:16) ====================
+  // ==================== COUNTY FAIR OVAL RACING ====================
 
   isNearFairgrounds(): boolean {
     return Math.hypot(this.playerX - FAIR_OVAL.cx, this.playerZ - FAIR_OVAL.cz) < 88;
@@ -1042,12 +1147,14 @@ export class IronHorsesEngine {
     this.releaseActiveLasso();
     this.clearAiPosse();
 
-    // Ensure player is mounted on their active Iron Horse on the starting grid!
+    // Free full boiler prep at the Fair starting gate!
+    this.boilerCoal = 100;
+    this.boilerWater = 100;
     this.mounted = true;
-    const startAngle = -Math.PI / 2; // North straightaway checkered finish line!
+    const startAngle = -Math.PI / 2;
     this.mountX = FAIR_OVAL.cx;
     this.mountZ = FAIR_OVAL.cz - FAIR_OVAL.rz;
-    this.mountYaw = Math.PI / 2; // Racing clockwise (+X along North straightaway!)
+    this.mountYaw = Math.PI / 2;
     this.mountSpeed = 0;
     this.mountY = getTerrainHeight(this.mountX, this.mountZ);
     this.playerX = this.mountX;
@@ -1055,7 +1162,6 @@ export class IronHorsesEngine {
     this.playerRacePrevAngle = startAngle;
     this.playerRaceProgress = 0;
 
-    // Spawn 5 charismatic rival locomotives matching frame 00:15-00:16!
     const rivalConfigs: {
       name: string;
       breed: Exclude<BreedId, 'hybrid'>;
@@ -1065,11 +1171,51 @@ export class IronHorsesEngine {
       lane: number;
       speedBias: number;
     }[] = [
-      { name: 'SHINKAN-WEST', breed: 'streamliner', primary: '#eef2f6', secondary: '#2260c4', wheel: '#1f4f9c', lane: -4.2, speedBias: 1.0 },
-      { name: 'COBALT COMET', breed: 'streamliner', primary: '#2567d4', secondary: '#e83e36', wheel: '#d4362c', lane: 4.0, speedBias: 0.96 },
-      { name: 'PRUSSIAN ARROW', breed: 'streamliner', primary: '#22355c', secondary: '#eb6c2d', wheel: '#d44c24', lane: -2.0, speedBias: 0.91 },
-      { name: 'RED BARON 440', breed: 'classic', primary: '#9e2620', secondary: '#e8bd46', wheel: '#24262b', lane: 2.2, speedBias: 0.78 },
-      { name: 'MESA EXPRESS', breed: 'climber', primary: '#8f4128', secondary: '#f2be4c', wheel: '#28282c', lane: 6.2, speedBias: 0.74 },
+      {
+        name: 'SHINKAN-WEST',
+        breed: 'streamliner',
+        primary: '#eef2f6',
+        secondary: '#2260c4',
+        wheel: '#1f4f9c',
+        lane: -4.2,
+        speedBias: 1.0,
+      },
+      {
+        name: 'COBALT COMET',
+        breed: 'streamliner',
+        primary: '#2567d4',
+        secondary: '#e83e36',
+        wheel: '#d4362c',
+        lane: 4.0,
+        speedBias: 0.96,
+      },
+      {
+        name: 'PRUSSIAN ARROW',
+        breed: 'streamliner',
+        primary: '#22355c',
+        secondary: '#eb6c2d',
+        wheel: '#d44c24',
+        lane: -2.0,
+        speedBias: 0.91,
+      },
+      {
+        name: 'RED BARON 440',
+        breed: 'classic',
+        primary: '#9e2620',
+        secondary: '#e8bd46',
+        wheel: '#24262b',
+        lane: 2.2,
+        speedBias: 0.78,
+      },
+      {
+        name: 'MESA EXPRESS',
+        breed: 'climber',
+        primary: '#8f4128',
+        secondary: '#f2be4c',
+        wheel: '#28282c',
+        lane: 6.2,
+        speedBias: 0.74,
+      },
     ];
 
     rivalConfigs.forEach((cfg, idx) => {
@@ -1136,7 +1282,7 @@ export class IronHorsesEngine {
     this.fairRacers = [];
   }
 
-  // ==================== CROSS-BREEDING AT THE RANCH CORRAL (00:17-00:19) ====================
+  // ==================== CROSS-BREEDING CORRAL ====================
 
   crossBreed(indexA: number, indexB: number, customName?: string): LocomotiveGenome | null {
     const parentA = this.stable[indexA];
@@ -1146,9 +1292,10 @@ export class IronHorsesEngine {
     const child = breedLocomotives(parentA, parentB, customName);
     this.stable.push(child);
     this.activeMountIndex = this.stable.length - 1;
+    this.boilerCoal = 100;
+    this.boilerWater = 100;
     this.saveProgress();
 
-    // Move camera & player to Ranch Corral to showcase the 2 parents + newborn hybrid! (00:17-00:19)
     this.clearCorralShowcase();
     const cx = LANDMARKS.ranchCorral.x;
     const cz = LANDMARKS.ranchCorral.z;
@@ -1166,11 +1313,11 @@ export class IronHorsesEngine {
 
     this.corralShowcaseTimer = 18;
 
-    // Position the newborn hybrid right center-front in the corral as your active mount!
     this.mountX = cx;
     this.mountZ = cz - 2.5;
     this.mountYaw = Math.PI * 0.92;
     this.mountSpeed = 0;
+    this.mountHopTimer = 1.4; // Joyful newborn double-hop animation!
     this.rebuildMountVisual();
 
     if (!this.mounted) {
@@ -1188,16 +1335,17 @@ export class IronHorsesEngine {
         (Math.random() - 0.5) * 3,
         2.4 + Math.random() * 2.5,
         (Math.random() - 0.5) * 3,
-        1.15
+        1.15,
       );
     }
 
     this.audio.playSuccessFanfare();
-    this.audio.playWhistle(child.whistlePitch, 0.55);
+    this.audio.playWhistle(child.whistlePitch, 0.35);
+    window.setTimeout(() => this.audio.playWhistle(child.whistlePitch * 1.12, 0.35), 420);
     this.showBanner(
       `NEW HYBRID: ${child.name}!`,
       `${child.speciesTitle} (${parentA.name} × ${parentB.name})`,
-      5.0
+      5.0,
     );
     return child;
   }
@@ -1274,7 +1422,6 @@ export class IronHorsesEngine {
       }
     }
 
-    // Remove disconnected players
     for (const [id, entry] of this.remotePlayers.entries()) {
       if (!seen.has(id)) {
         entry.cowboy.dispose(this.scene);
@@ -1283,7 +1430,6 @@ export class IronHorsesEngine {
       }
     }
 
-    // Sync shared Giant Leviathans from authoritative room state
     for (const sg of giants) {
       let local = this.wildTrains.find((w) => w.id === sg.id);
       if (sg.tamed) {
@@ -1316,7 +1462,6 @@ export class IronHorsesEngine {
       this.lassoTargetId = null;
       this.clearAiPosse();
       this.audio.stopFanfare();
-      // Award the giant to participating players!
       const alreadyHas = this.stable.some((s) => s.id === genome.id);
       if (!alreadyHas) {
         this.stable.push({ ...genome });
@@ -1328,7 +1473,7 @@ export class IronHorsesEngine {
     this.showBanner(
       `GIANT CAPTURED: ${genome.name}!`,
       `Brought down by ${wranglerNames.slice(0, 4).join(', ')} & posse!`,
-      5.0
+      5.0,
     );
   }
 
@@ -1348,9 +1493,16 @@ export class IronHorsesEngine {
     } else {
       this.updateOnFootPlayer(dt);
       this.alignEntityToTerrain(this.mountVisual.root, this.mountX, this.mountZ, this.mountYaw, 0.35);
+      if (this.mountHopTimer > 0) {
+        this.mountHopTimer = Math.max(0, this.mountHopTimer - dt);
+        this.mountVisual.root.position.y += Math.abs(Math.sin(this.mountHopTimer * Math.PI * 3.5)) * 1.4;
+      }
       this.mountVisual.updateAnimation(dt, this.mountSpeed, 0);
       this.mountSpeed *= Math.max(0, 1 - 3.5 * dt);
     }
+
+    // Check interactive Coal Vein harvesting & Ranch Corral free Coal/Water refill!
+    this.checkFrontierResources();
 
     this.updateWildEcosystem(dt);
     this.updateAiPosse(dt);
@@ -1362,7 +1514,6 @@ export class IronHorsesEngine {
     this.particles.update(dt);
     this.updateCamera(dt);
 
-    // Periodic network state sync (15 Hz)
     this.netSendAccum += dt;
     if (this.netSendAccum >= 1 / 15) {
       this.netSendAccum = 0;
@@ -1382,13 +1533,63 @@ export class IronHorsesEngine {
 
     this.renderer.render(this.scene, this.camera);
 
-    // Update HUD at ~12 Hz to keep DOM crisp without layout overhead
     this.hudAccum += dt;
     if (this.hudAccum >= 0.085) {
       this.hudAccum = 0;
       this.pushHudSnapshot();
     }
   };
+
+  private checkFrontierResources(): void {
+    const px = this.mounted ? this.mountX : this.playerX;
+    const pz = this.mounted ? this.mountZ : this.playerZ;
+    const radius = this.mounted ? 2.8 * this.stable[this.activeMountIndex]!.scale : 1.6;
+
+    // Harvest Coal Veins (Prairie seams + Apex Mesa Summit veins!)
+    const coalHit = this.worldProps.tryHarvestCoal(px, pz, radius);
+    if (coalHit) {
+      this.boilerCoal = Math.min(100, this.boilerCoal + coalHit.coalAmount);
+      this.gold += coalHit.goldBonus;
+      this.saveProgress();
+      this.audio.playBell();
+      for (let i = 0; i < 14; i++) {
+        this.particles.emit(
+          'spark',
+          coalHit.x,
+          coalHit.y,
+          coalHit.z,
+          (Math.random() - 0.5) * 6,
+          3 + Math.random() * 3.5,
+          (Math.random() - 0.5) * 6,
+          coalHit.isSummitApex ? 1.5 : 1.1,
+        );
+      }
+      if (coalHit.isSummitApex) {
+        this.showBanner(
+          `SUMMIT COAL: ${coalHit.name.toUpperCase()}!`,
+          `+${coalHit.coalAmount}% Coal · +$${coalHit.goldBonus} Gold!`,
+          3.8,
+        );
+      } else {
+        this.showToast(`Harvested ${coalHit.name}: +${coalHit.coalAmount}% Coal, +$${coalHit.goldBonus}!`);
+      }
+    }
+
+    // Free full Coal & Water top-off at the Ranch Corral / Water Tower!
+    if (this.isNearCorral()) {
+      if (this.boilerCoal < 99 || this.boilerWater < 99) {
+        this.boilerCoal = 100;
+        this.boilerWater = 100;
+        if (!this.ranchRefillNotified) {
+          this.ranchRefillNotified = true;
+          this.audio.playBell();
+          this.showToast('Ranch Water Tower & Coal Bin topped off your boiler to 100%!');
+        }
+      }
+    } else {
+      this.ranchRefillNotified = false;
+    }
+  }
 
   private updateTimers(dt: number): void {
     if (this.bannerTimer > 0) {
@@ -1420,11 +1621,21 @@ export class IronHorsesEngine {
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveX -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveX += 1;
 
+    // Handle comedic cowboy tumble knockback if clipped by a charging wild locomotive
+    if (this.knockbackTimer > 0) {
+      this.knockbackTimer -= dt;
+      this.playerX = this.clampWorld(this.playerX + this.knockbackVx * dt);
+      this.playerZ = this.clampWorld(this.playerZ + this.knockbackVz * dt);
+      this.knockbackVx *= Math.max(0, 1 - 4.5 * dt);
+      this.knockbackVz *= Math.max(0, 1 - 4.5 * dt);
+      this.playerYaw += dt * 11;
+    }
+
     const len = Math.hypot(moveX, moveZ);
     const sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     const maxWalk = sprint ? 16.5 : 11.2;
 
-    if (len > 0) {
+    if (len > 0 && this.knockbackTimer <= 0) {
       moveX /= len;
       moveZ /= len;
       const nextX = this.clampWorld(this.playerX + moveX * maxWalk * dt);
@@ -1433,7 +1644,6 @@ export class IronHorsesEngine {
       const nextH = getTerrainHeight(nextX, nextZ);
       const currH = getTerrainHeight(this.playerX, this.playerZ);
 
-      // Cowboys on foot can't climb sheer red-rock mesa cliffs — you need a Climber train for that!
       if (nextSlope < 40 || nextH <= currH) {
         this.playerX = nextX;
         this.playerZ = nextZ;
@@ -1444,7 +1654,27 @@ export class IronHorsesEngine {
       this.playerSpeed *= Math.max(0, 1 - 12 * dt);
     }
 
-    // Active Lasso Rodeo physics!
+    // Check for comedic charge bump from fast wild Streamliners/Giants on foot!
+    if (this.knockbackTimer <= 0) {
+      for (const t of this.wildTrains) {
+        if (t.id === this.lassoTargetId) continue;
+        if (t.speed < 11 && !t.isGiant) continue;
+        const hitRadius = 2.6 * t.genome.scale;
+        const dx = this.playerX - t.x;
+        const dz = this.playerZ - t.z;
+        const d = Math.hypot(dx, dz);
+        if (d < hitRadius && d > 0.01) {
+          this.knockbackVx = (dx / d) * 20;
+          this.knockbackVz = (dz / d) * 20;
+          this.knockbackTimer = 0.55;
+          this.audio.playWhistle(t.genome.whistlePitch, 0.45);
+          this.particles.emit('dust', this.playerX, this.playerY + 0.5, this.playerZ, 0, 2, 0, 1.3);
+          this.showToast(`WHOA! Watch out for ${t.genome.name}'s cowcatcher!`);
+          break;
+        }
+      }
+    }
+
     let ropeStart: THREE.Vector3 | null = null;
     let ropeEnd: THREE.Vector3 | null = null;
     if (this.lassoTargetId) {
@@ -1459,43 +1689,48 @@ export class IronHorsesEngine {
 
         const wranglers = this.countWranglersOn(target);
         const wranglerRatio = Math.min(1.25, wranglers / target.requiredWranglers);
-
-        // If player is pulling opposite or holding the rope taut, build tension & tame!
+        const surgeRes = getLassoSurgeResistance(this.lassoTier);
         const pullingAway = len > 0 && (moveX * dx + moveZ * dz) / dist < -0.25;
+
+        // Tension naturally cools down when giving slack, rises during Steam Surges!
+        if (target.rodeoPhase === 'surging') {
+          const surgeRate = (pullingAway ? 0.36 : 0.14) * surgeRes;
+          this.lassoTension = Math.min(1, this.lassoTension + surgeRate * dt);
+        } else {
+          this.lassoTension = Math.max(0.18, this.lassoTension - 0.28 * dt);
+        }
 
         if (dist > this.lassoRopeLength) {
           const stretch = dist - this.lassoRopeLength;
-          this.lassoTension = Math.min(1, 0.45 + stretch * 0.08 + (pullingAway ? 0.25 : 0));
-
           if (target.isGiant && wranglers < 4) {
-            // A Giant drags a lone cowboy effortlessly across the plains!
             const drag = Math.min(stretch, 18 * dt);
             this.playerX = this.clampWorld(this.playerX + (dx / dist) * drag);
             this.playerZ = this.clampWorld(this.playerZ + (dz / dist) * drag);
           } else {
-            // Pull both ways based on wrangler ratio!
             const cowboyDrag = Math.max(0.08, 1 - wranglerRatio * 0.88);
             this.playerX = this.clampWorld(this.playerX + (dx / dist) * stretch * cowboyDrag * 3.2 * dt);
             this.playerZ = this.clampWorld(this.playerZ + (dz / dist) * stretch * cowboyDrag * 3.2 * dt);
           }
 
-          // Break rope only if wildly overstretched!
-          if (dist > 44) {
+          if (dist > getLassoRange(this.lassoTier) + 14) {
             this.showToast('The rope snapped! Get closer and throw again!');
             this.releaseActiveLasso();
           }
-        } else {
-          this.lassoTension = Math.max(0.25, this.lassoTension - 0.3 * dt);
         }
 
-        // Passive taming progress while holding tension!
+        if (this.lassoTargetId && this.lassoTension >= 0.995 && !target.isGiant) {
+          this.showToast('SNAP! Rope tension maxed out during a Steam Surge!');
+          this.releaseActiveLasso();
+        }
+
         if (this.lassoTargetId) {
-          const pullMult = pullingAway ? 1.85 : 1.0;
+          const pullMult = target.rodeoPhase === 'cooling' ? (pullingAway ? 1.85 : 1.0) : 0.25;
+          const reelMult = getLassoReelMultiplier(this.lassoTier);
           const gainRate = target.isGiant
             ? wranglers >= 6
               ? 10.5 * wranglerRatio * pullMult
               : 0.7 * wranglers
-            : 14.5 * pullMult;
+            : 11.5 * pullMult * reelMult;
 
           if (!target.syncedByServer) {
             target.tameProgress = Math.min(100, target.tameProgress + gainRate * dt);
@@ -1527,7 +1762,6 @@ export class IronHorsesEngine {
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) steer += 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) steer -= 1;
 
-    // Hold still during County Fair Race 3-2-1 countdown!
     if (this.raceState.active && this.raceState.countdown > 0) {
       throttle = 0;
       this.mountSpeed = 0;
@@ -1536,23 +1770,38 @@ export class IronHorsesEngine {
     if (this.mountBoostTimer > 0) {
       this.mountBoostTimer -= dt;
     }
-    const boostMult = this.mountBoostTimer > 0 ? 1.32 : 1.0;
 
-    // River water drag scaled by waterFording stat!
     const waterNow = isInWater(this.mountX, this.mountZ);
+    // Automatic river boiler refill!
+    if (waterNow && this.boilerWater < 100) {
+      this.boilerWater = Math.min(100, this.boilerWater + 30 * dt);
+    }
+
+    // Consume Coal & Water gently while under steam (skipped during Fair countdown)
+    const burnMult = getBoilerBurnMultiplier(this.boilerTier);
+    const speedRatio = Math.abs(this.mountSpeed) / Math.max(1, stats.topSpeed);
+    if (speedRatio > 0.08 && !this.raceState.active) {
+      this.boilerCoal = Math.max(0, this.boilerCoal - speedRatio * 1.15 * burnMult * dt);
+      if (!waterNow) {
+        this.boilerWater = Math.max(0, this.boilerWater - speedRatio * 1.35 * burnMult * dt);
+      }
+    }
+
+    const lowFuel = this.boilerCoal < 5 || this.boilerWater < 5;
+    const fuelMult = lowFuel ? 0.5 : 1.0;
+    const turboBonus = this.boilerTier >= 3 ? 1.1 : 1.0;
+    const boostMult = this.mountBoostTimer > 0 ? 1.34 : 1.0;
     const waterMult = waterNow ? stats.waterFording : 1.0;
-    const maxSpeed = stats.topSpeed * boostMult * waterMult;
+    const maxSpeed = stats.topSpeed * boostMult * waterMult * fuelMult * turboBonus;
 
     if (throttle !== 0) {
-      this.mountSpeed += throttle * stats.acceleration * boostMult * dt;
+      this.mountSpeed += throttle * stats.acceleration * boostMult * fuelMult * dt;
     } else {
-      // Natural rolling friction
       this.mountSpeed *= Math.max(0, 1 - 2.2 * dt);
       if (Math.abs(this.mountSpeed) < 0.15) this.mountSpeed = 0;
     }
     this.mountSpeed = Math.max(-maxSpeed * 0.45, Math.min(maxSpeed, this.mountSpeed));
 
-    // Steering responsiveness
     const speedFactor = Math.min(1, Math.abs(this.mountSpeed) / 6 + 0.35);
     const revSign = this.mountSpeed < -0.2 ? -1 : 1;
     this.mountTurnRate = steer * stats.handling * speedFactor * revSign;
@@ -1568,11 +1817,8 @@ export class IronHorsesEngine {
     const candY = getTerrainHeight(candX, candZ);
     const slopeDeg = getTerrainSlopeDeg(candX, candZ);
 
-    // Cliff-Climbing Mechanic! (00:08-00:09)
-    // Normal trains max out around 27°; Mountain Cog Climbers & Cliff Hybrids (cliffGrip >= 60) climb 75° sheer red-rock mesas!
     const maxClimbDeg = stats.cliffGrip >= 60 ? 78 : 26 + stats.cliffGrip * 0.25;
     if (candY > currY && slopeDeg > maxClimbDeg) {
-      // Too steep! Slide back with a helpful hint
       this.mountSpeed = Math.min(this.mountSpeed, -2.5);
       if (!this.toastText) {
         this.showToast('Too steep! Tame a Mesa Cog Climber (or breed a Cliff Hybrid) to scale these cliffs!');
@@ -1580,17 +1826,39 @@ export class IronHorsesEngine {
     } else {
       this.mountX = candX;
       this.mountZ = candZ;
-      // Golden cog-grip sparks when climbing a steep mesa face!
       if (candY > currY + 0.05 && slopeDeg > 28 && stats.cliffGrip >= 60 && Math.random() < 0.4) {
         this.particles.emit('spark', this.mountX, currY + 0.5, this.mountZ, -fwdX * 3, 2, -fwdZ * 3, 1.1);
       }
     }
 
+    // Giant Leviathan & High-Power Dreadnought boulder smashing!
+    if (stats.power >= 85 && Math.abs(this.mountSpeed) > 6) {
+      const smashed = this.worldProps.trySmashBoulders(this.mountX, this.mountZ, 3.2 * genome.scale);
+      for (const hit of smashed) {
+        for (let i = 0; i < 8; i++) {
+          this.particles.emit(
+            'spark',
+            hit.x,
+            hit.y,
+            hit.z,
+            (Math.random() - 0.5) * 9,
+            3 + Math.random() * 4,
+            (Math.random() - 0.5) * 9,
+            1.4,
+          );
+        }
+        this.particles.emit('dust', hit.x, hit.y, hit.z, 0, 1.8, 0, 1.8);
+      }
+    }
+
     this.mountY = getTerrainHeight(this.mountX, this.mountZ);
     this.alignEntityToTerrain(this.mountVisual.root, this.mountX, this.mountZ, this.mountYaw, 0.72);
+    if (this.mountHopTimer > 0) {
+      this.mountHopTimer = Math.max(0, this.mountHopTimer - dt);
+      this.mountVisual.root.position.y += Math.abs(Math.sin(this.mountHopTimer * Math.PI * 3.5)) * 1.4;
+    }
     this.mountVisual.updateAnimation(dt, this.mountSpeed, this.mountTurnRate);
 
-    // Sync cowboy standing/riding cleanly on the locomotive cab!
     const seat = this.mountVisual.getWorldRiderSeat(this.tmpVecA);
     this.playerX = this.mountX;
     this.playerY = seat.y - 0.12;
@@ -1600,11 +1868,9 @@ export class IronHorsesEngine {
     this.playerCowboy.root.rotation.y = this.mountYaw;
     this.playerCowboy.update(dt, 0, false, null, null, 0);
 
-    // Audio steam chugs!
     this.audio.updateChug(dt, this.mountSpeed, genome.scale);
 
-    // Billowing steam plume + river splashes + fairground dust!
-    this.mountSteamTimer += dt * (2.6 + Math.abs(this.mountSpeed) * 0.35);
+    this.mountSteamTimer += dt * (3.2 + Math.abs(this.mountSpeed) * 0.42);
     if (this.mountSteamTimer >= 1) {
       this.mountSteamTimer -= 1;
       const tip = this.mountVisual.getWorldSmokestackTip(this.tmpVecB);
@@ -1613,15 +1879,14 @@ export class IronHorsesEngine {
         tip.x,
         tip.y,
         tip.z,
-        -fwdX * Math.abs(this.mountSpeed) * 0.12 + (Math.random() - 0.5) * 0.6,
+        -fwdX * Math.abs(this.mountSpeed) * 0.14 + (Math.random() - 0.5) * 0.6,
         2.6 + Math.abs(this.mountSpeed) * 0.08,
-        -fwdZ * Math.abs(this.mountSpeed) * 0.12 + (Math.random() - 0.5) * 0.6,
-        genome.scale * (this.mountBoostTimer > 0 ? 1.35 : 0.95)
+        -fwdZ * Math.abs(this.mountSpeed) * 0.14 + (Math.random() - 0.5) * 0.6,
+        genome.scale * (this.mountBoostTimer > 0 ? 1.4 : 1.0),
       );
     }
 
-    if (waterNow && Math.abs(this.mountSpeed) > 3) {
-      // Dramatic water splashes matching BLUEY splashing through the river (00:03-00:04)!
+    if (waterNow && Math.abs(this.mountSpeed) > 2.5) {
       for (let s = -1; s <= 1; s += 2) {
         this.particles.emit(
           'splash',
@@ -1631,7 +1896,7 @@ export class IronHorsesEngine {
           Math.cos(this.mountYaw) * s * (2.5 + Math.random() * 2.5),
           2.6 + Math.random() * 2.5,
           -Math.sin(this.mountYaw) * s * (2.5 + Math.random() * 2.5),
-          genome.scale * 0.95
+          genome.scale * 0.95,
         );
       }
     } else if (Math.abs(this.mountSpeed) > 10 && Math.random() < 0.45) {
@@ -1643,15 +1908,29 @@ export class IronHorsesEngine {
         (Math.random() - 0.5) * 1.6,
         0.9,
         (Math.random() - 0.5) * 1.6,
-        genome.scale * 0.75
+        genome.scale * 0.75,
       );
     }
   }
 
   private updateWildEcosystem(dt: number): void {
     for (const t of this.wildTrains) {
+      // Advance Rodeo Surge / Cooling cycle when actively roped!
+      if (this.lassoTargetId === t.id) {
+        t.rodeoPhaseTimer -= dt;
+        if (t.rodeoPhaseTimer <= 0) {
+          if (t.rodeoPhase === 'cooling') {
+            t.rodeoPhase = 'surging';
+            t.rodeoPhaseTimer = t.genome.breed === 'streamliner' ? 2.1 : 1.7;
+            this.audio.playWhistle(t.genome.whistlePitch * 1.15, 0.55);
+          } else {
+            t.rodeoPhase = 'cooling';
+            t.rodeoPhaseTimer = t.isGiant ? 3.8 : 3.0;
+          }
+        }
+      }
+
       if (t.syncedByServer && t.isGiant) {
-        // Server owns position for synced giants; we still animate wheels & towering steam!
         this.alignEntityToTerrain(t.visual.root, t.x, t.z, t.yaw, 0.55);
         t.visual.updateAnimation(dt, t.speed, 0);
         this.emitTrainSteam(t, dt);
@@ -1662,18 +1941,16 @@ export class IronHorsesEngine {
       let desiredSpeed = t.genome.stats.topSpeed * 0.42;
 
       if (t.aiState === 'roped') {
-        // Buck and fight the lasso!
         const wranglers = this.countWranglersOn(t);
         const resistance = t.isGiant ? Math.max(0.12, 1 - (wranglers / t.requiredWranglers) * 0.88) : 0.48;
-        desiredSpeed = t.genome.stats.topSpeed * 0.78 * resistance;
+        const surgeBoost = t.rodeoPhase === 'surging' ? 1.45 : 0.75;
+        desiredSpeed = t.genome.stats.topSpeed * 0.72 * resistance * surgeBoost;
         if (t.aiTimer <= 0) {
-          // Buck away from player!
           const away = Math.atan2(t.x - this.playerX, t.z - this.playerZ);
           t.targetYaw = away + (Math.random() - 0.5) * 1.4;
           t.aiTimer = 0.85 + Math.random() * 0.9;
         }
       } else if (t.aiState === 'climb') {
-        // Mountain Cliff-Climbers actively patrol up & down the North Red-Rock Mesa terraced cliff face!
         desiredSpeed = t.genome.stats.topSpeed * 0.48;
         if (t.aiTimer <= 0) {
           const toCenter = Math.atan2(LANDMARKS.cliffMesa.x - t.x, LANDMARKS.cliffMesa.z - t.z);
@@ -1682,7 +1959,6 @@ export class IronHorsesEngine {
           t.aiTimer = 2.0 + Math.random() * 2.5;
         }
       } else if (t.aiState === 'hunt') {
-        // Fast Streamliner Predator Packs actively chase slower wild Classic trains! (00:10-00:11)
         const prey = this.findNearestSlowPrey(t.x, t.z);
         if (prey) {
           const dx = prey.x - t.x;
@@ -1690,7 +1966,6 @@ export class IronHorsesEngine {
           const dist = Math.hypot(dx, dz);
           t.targetYaw = Math.atan2(dx, dz);
           desiredSpeed = dist < 10 ? prey.speed * 1.05 : t.genome.stats.topSpeed * 0.62;
-          // Spook prey to flee!
           if (dist < 22 && prey.aiState === 'graze') {
             prey.aiState = 'flee';
             prey.targetYaw = Math.atan2(prey.x - t.x, prey.z - t.z) + (Math.random() - 0.5) * 0.4;
@@ -1698,7 +1973,8 @@ export class IronHorsesEngine {
           }
         } else if (t.aiTimer <= 0) {
           const toHome = Math.atan2(t.homeX - t.x, t.homeZ - t.z);
-          t.targetYaw = Math.hypot(t.homeX - t.x, t.homeZ - t.z) > 65 ? toHome : t.yaw + (Math.random() - 0.5) * 1.4;
+          t.targetYaw =
+            Math.hypot(t.homeX - t.x, t.homeZ - t.z) > 65 ? toHome : t.yaw + (Math.random() - 0.5) * 1.4;
           t.aiTimer = 2.2 + Math.random() * 2.0;
         }
       } else if (t.aiState === 'flee') {
@@ -1708,30 +1984,30 @@ export class IronHorsesEngine {
           t.aiTimer = 2.5;
         }
       } else if (t.aiState === 'giant_patrol') {
-        // Colossal Giants majestically wade around the River Basin!
         desiredSpeed = 5.2;
         if (t.aiTimer <= 0) {
           const distHome = Math.hypot(t.homeX - t.x, t.homeZ - t.z);
           t.targetYaw =
-            distHome > 46
-              ? Math.atan2(t.homeX - t.x, t.homeZ - t.z)
-              : t.yaw + (Math.random() - 0.5) * 1.1;
+            distHome > 46 ? Math.atan2(t.homeX - t.x, t.homeZ - t.z) : t.yaw + (Math.random() - 0.5) * 1.1;
           t.aiTimer = 3.0 + Math.random() * 3.0;
         }
       } else {
-        // Classic herd grazing across the prairie!
-        desiredSpeed = 7.4;
-        if (t.aiTimer <= 0) {
-          const distHome = Math.hypot(t.homeX - t.x, t.homeZ - t.z);
-          t.targetYaw =
-            distHome > 54
-              ? Math.atan2(t.homeX - t.x, t.homeZ - t.z)
-              : t.yaw + (Math.random() - 0.5) * 1.25;
-          t.aiTimer = 2.4 + Math.random() * 3.2;
+        // Expressive herd personality: cautious wild classics notice a sprinting cowboy and trot aside!
+        const distPlayer = Math.hypot(t.x - this.playerX, t.z - this.playerZ);
+        if (!this.mounted && distPlayer < 13 && this.playerSpeed > 12) {
+          t.targetYaw = Math.atan2(t.x - this.playerX, t.z - this.playerZ);
+          desiredSpeed = 10.5;
+        } else {
+          desiredSpeed = 7.4;
+          if (t.aiTimer <= 0) {
+            const distHome = Math.hypot(t.homeX - t.x, t.homeZ - t.z);
+            t.targetYaw =
+              distHome > 54 ? Math.atan2(t.homeX - t.x, t.homeZ - t.z) : t.yaw + (Math.random() - 0.5) * 1.25;
+            t.aiTimer = 2.4 + Math.random() * 3.2;
+          }
         }
       }
 
-      // Smooth steering toward targetYaw
       let diff = t.targetYaw - t.yaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
@@ -1761,19 +2037,20 @@ export class IronHorsesEngine {
   }
 
   private emitTrainSteam(t: WildTrainEntity, dt: number): void {
-    t.steamTimer += dt * (t.isGiant ? 7.5 : t.aiState === 'roped' ? 8.5 : 5.2);
+    const isSurging = this.lassoTargetId === t.id && t.rodeoPhase === 'surging';
+    t.steamTimer += dt * (t.isGiant ? 7.5 : isSurging ? 11.0 : t.aiState === 'roped' ? 8.5 : 5.2);
     if (t.steamTimer >= 1) {
       t.steamTimer -= 1;
       const tip = t.visual.getWorldSmokestackTip(this.tmpVecA);
       this.particles.emit(
-        'steam',
+        isSurging ? 'surge' : 'steam',
         tip.x,
         tip.y,
         tip.z,
         -Math.sin(t.yaw) * t.speed * 0.22 + (Math.random() - 0.5) * 0.8,
-        (t.isGiant ? 4.8 : 2.6) + Math.random() * 0.9,
+        (t.isGiant ? 4.8 : isSurging ? 3.8 : 2.6) + Math.random() * 0.9,
         -Math.cos(t.yaw) * t.speed * 0.22 + (Math.random() - 0.5) * 0.8,
-        t.genome.scale * (t.aiState === 'roped' ? 1.35 : 1.08)
+        t.genome.scale * (isSurging ? 1.5 : t.aiState === 'roped' ? 1.3 : 1.05),
       );
     }
     if (isInWater(t.x, t.z) && t.speed > 3 && Math.random() < 0.25) {
@@ -1785,7 +2062,7 @@ export class IronHorsesEngine {
         (Math.random() - 0.5) * 2.5,
         2.2 + Math.random() * 1.5,
         (Math.random() - 0.5) * 2.5,
-        t.genome.scale * 0.85
+        t.genome.scale * 0.85,
       );
     }
   }
@@ -1814,7 +2091,6 @@ export class IronHorsesEngine {
       p.visual.root.position.set(p.x, p.y, p.z);
       p.visual.root.rotation.y = p.yaw;
 
-      // Every single posse wrangler visually stretches a taut lasso rope to the Giant! (00:12-00:14)
       const ropeStart = this.tmpVecA.set(p.x, p.y + 1.45, p.z);
       const ropeEnd = giant.visual.getWorldLassoAnchor(this.tmpVecB);
       p.visual.update(dt, speed, false, ropeStart, ropeEnd, 0.86);
@@ -1831,7 +2107,7 @@ export class IronHorsesEngine {
           rp.cowboy.root.position.x,
           rp.cowboy.root.position.z,
           rp.targetYaw,
-          0.6
+          0.6,
         );
         rp.mountVisual.updateAnimation(dt, 10, 0);
         const seat = rp.mountVisual.getWorldRiderSeat(this.tmpVecA);
@@ -1866,7 +2142,6 @@ export class IronHorsesEngine {
       this.raceState.elapsed += dt;
     }
 
-    // Track player's clockwise progress around the oval!
     const dx = this.mountX - FAIR_OVAL.cx;
     const dz = this.mountZ - FAIR_OVAL.cz;
     const curAngle = Math.atan2(dz / FAIR_OVAL.rz, dx / FAIR_OVAL.rx);
@@ -1875,30 +2150,30 @@ export class IronHorsesEngine {
     while (deltaAng < -Math.PI) deltaAng += Math.PI * 2;
     this.playerRacePrevAngle = curAngle;
 
-    // Gentle soft bumper keeping player inside the dirt oval rails during the race
     const rOuterX = FAIR_OVAL.rx + FAIR_OVAL.halfWidth - 1.5;
     const rOuterZ = FAIR_OVAL.rz + FAIR_OVAL.halfWidth - 1.5;
     const normOuter = Math.hypot(dx / rOuterX, dz / rOuterZ);
     if (normOuter > 1.0) {
-      this.mountX = FAIR_OVAL.cx + (dx / normOuter);
-      this.mountZ = FAIR_OVAL.cz + (dz / normOuter);
+      this.mountX = FAIR_OVAL.cx + dx / normOuter;
+      this.mountZ = FAIR_OVAL.cz + dz / normOuter;
       this.mountSpeed *= 0.92;
     }
     const rInnerX = FAIR_OVAL.rx - FAIR_OVAL.halfWidth + 1.5;
     const rInnerZ = FAIR_OVAL.rz - FAIR_OVAL.halfWidth + 1.5;
     const normInner = Math.hypot(dx / rInnerX, dz / rInnerZ);
     if (normInner < 1.0 && normInner > 0.01) {
-      this.mountX = FAIR_OVAL.cx + (dx / normInner);
-      this.mountZ = FAIR_OVAL.cz + (dz / normInner);
+      this.mountX = FAIR_OVAL.cx + dx / normInner;
+      this.mountZ = FAIR_OVAL.cz + dz / normInner;
       this.mountSpeed *= 0.92;
     }
 
-    // Clockwise around (cos a, sin a) in X-Z means increasing angle!
     this.playerRaceProgress += deltaAng;
-    const lapNow = Math.max(1, Math.min(this.raceState.totalLaps, Math.floor(this.playerRaceProgress / (Math.PI * 2)) + 1));
+    const lapNow = Math.max(
+      1,
+      Math.min(this.raceState.totalLaps, Math.floor(this.playerRaceProgress / (Math.PI * 2)) + 1),
+    );
     this.raceState.lap = lapNow;
 
-    // Update Rival Racers on the oval!
     for (const r of this.fairRacers) {
       const rx = FAIR_OVAL.rx + r.laneOffset;
       const rz = FAIR_OVAL.rz + r.laneOffset;
@@ -1924,18 +2199,25 @@ export class IronHorsesEngine {
         r.steamTimer -= 1;
         const tip = r.visual.getWorldSmokestackTip(this.tmpVecA);
         this.particles.emit('steam', tip.x, tip.y, tip.z, 0, 2.5, 0, 0.85);
-        this.particles.emit('dust', x, getTerrainHeight(x, z) + 0.2, z, (Math.random() - 0.5) * 2, 0.8, (Math.random() - 0.5) * 2, 0.9);
+        this.particles.emit(
+          'dust',
+          x,
+          getTerrainHeight(x, z) + 0.2,
+          z,
+          (Math.random() - 0.5) * 2,
+          0.8,
+          (Math.random() - 0.5) * 2,
+          0.9,
+        );
       }
     }
 
-    // Compute live race ranking!
     let ahead = 0;
     for (const r of this.fairRacers) {
       if (r.totalProgress > this.playerRaceProgress) ahead++;
     }
     this.raceState.place = ahead + 1;
 
-    // Check finish!
     if (!this.raceState.finished && this.playerRaceProgress >= this.raceState.totalLaps * Math.PI * 2) {
       this.raceState.finished = true;
       this.raceState.finishPlace = this.raceState.place;
@@ -1952,15 +2234,16 @@ export class IronHorsesEngine {
       this.showBanner(
         `FINISHED #${this.raceState.place} AT THE COUNTY FAIR!`,
         `Time: ${this.raceState.elapsed.toFixed(1)}s · Prize: +$${prize}${this.raceState.place === 1 ? ' · 🏆 FAIR TROPHY!' : ''}`,
-        6.0
+        6.0,
       );
     }
   }
 
   private updateLassoVisuals(dt: number): void {
+    const range = getLassoRange(this.lassoTier);
     const highlighted =
       (this.lassoTargetId && this.wildTrains.find((w) => w.id === this.lassoTargetId)) ||
-      (!this.mounted ? this.findNearestWildTrain(30) : null);
+      (!this.mounted ? this.findNearestWildTrain(range) : null);
 
     if (highlighted) {
       this.lassoTargetRing.visible = true;
@@ -1969,7 +2252,11 @@ export class IronHorsesEngine {
       this.lassoTargetRing.position.set(highlighted.x, highlighted.y + 0.22, highlighted.z);
       this.lassoTargetRing.rotation.z += dt * 1.4;
       const mat = this.lassoTargetRing.material as THREE.MeshBasicMaterial;
-      mat.color.set(this.lassoTargetId === highlighted.id ? '#ff6a2b' : '#ffd63b');
+      if (this.lassoTargetId === highlighted.id) {
+        mat.color.set(highlighted.rodeoPhase === 'surging' ? '#ff3c24' : '#44e08a');
+      } else {
+        mat.color.set('#ffd63b');
+      }
     } else {
       this.lassoTargetRing.visible = false;
     }
@@ -1981,44 +2268,48 @@ export class IronHorsesEngine {
 
     const ropedGiant =
       !this.mounted && this.lassoTargetId
-        ? this.wildTrains.find((w) => w.id === this.lassoTargetId && w.isGiant) ?? null
+        ? (this.wildTrains.find((w) => w.id === this.lassoTargetId && w.isGiant) ?? null)
         : null;
 
-    const focusX = ropedGiant ? (this.playerX + ropedGiant.x * 2) / 3 : this.mounted ? this.mountX : this.playerX;
+    const focusX = ropedGiant
+      ? (this.playerX + ropedGiant.x * 2) / 3
+      : this.mounted
+        ? this.mountX
+        : this.playerX;
     const focusY = ropedGiant ? ropedGiant.y + 2 : this.mounted ? this.mountY : this.playerY;
-    const focusZ = ropedGiant ? (this.playerZ + ropedGiant.z * 2) / 3 : this.mounted ? this.mountZ : this.playerZ;
+    const focusZ = ropedGiant
+      ? (this.playerZ + ropedGiant.z * 2) / 3
+      : this.mounted
+        ? this.mountZ
+        : this.playerZ;
     const mountScale = this.mounted ? this.stable[this.activeMountIndex]!.scale : 1.0;
 
     const desiredPos = new THREE.Vector3();
     const desiredLook = new THREE.Vector3(focusX, focusY + 1.8 * mountScale, focusZ);
 
     if (effectiveMode === 'topdown') {
-      // Iconic overhead wrangler view from reel frames 00:00 and 00:12!
       const giantZoom = ropedGiant ? 1.75 : 1.0;
       const z = this.cameraZoom * giantZoom;
       desiredPos.set(focusX + 8 * z, focusY + 36 * z, focusZ + 28 * z);
     } else if (effectiveMode === 'cinematic') {
-      // Low dramatic side-tracking camera matching river crossing & county fair shots (00:03, 00:15)!
       const sideX = Math.cos(this.mountYaw) * (18 * mountScale * this.cameraZoom);
       const sideZ = -Math.sin(this.mountYaw) * (18 * mountScale * this.cameraZoom);
       desiredPos.set(focusX + sideX, focusY + 5.2 * mountScale, focusZ + sideZ);
     } else {
-      // Smooth 3rd-person follow cam behind your locomotive!
       const backDist = (13 + mountScale * 10) * this.cameraZoom;
       const height = (7.2 + mountScale * 5.2) * this.cameraZoom;
       desiredPos.set(
         focusX - Math.sin(this.mountYaw) * backDist,
         focusY + height,
-        focusZ - Math.cos(this.mountYaw) * backDist
+        focusZ - Math.cos(this.mountYaw) * backDist,
       );
       desiredLook.set(
         focusX + Math.sin(this.mountYaw) * 6,
         focusY + 2.2 * mountScale,
-        focusZ + Math.cos(this.mountYaw) * 6
+        focusZ + Math.cos(this.mountYaw) * 6,
       );
     }
 
-    // Keep camera safely above local terrain!
     const camGround = getTerrainHeight(desiredPos.x, desiredPos.z);
     if (desiredPos.y < camGround + 2.4) {
       desiredPos.y = camGround + 2.4;
@@ -2035,7 +2326,7 @@ export class IronHorsesEngine {
     x: number,
     z: number,
     yaw: number,
-    tiltBlend: number
+    tiltBlend: number,
   ): void {
     const y = getTerrainHeight(x, z);
     obj.position.set(x, y, z);
@@ -2095,12 +2386,15 @@ export class IronHorsesEngine {
     const px = this.mounted ? this.mountX : this.playerX;
     const pz = this.mounted ? this.mountZ : this.playerZ;
     const slope = getTerrainSlopeDeg(px, pz);
+    const waterNow = isInWater(px, pz);
 
     const nearestWild = this.findNearestWildTrain(42);
-    const ropedTrain = this.lassoTargetId ? this.wildTrains.find((w) => w.id === this.lassoTargetId) ?? null : null;
+    const ropedTrain = this.lassoTargetId
+      ? (this.wildTrains.find((w) => w.id === this.lassoTargetId) ?? null)
+      : null;
     const nearbyGiant =
-      (ropedTrain && ropedTrain.isGiant ? ropedTrain : null) ||
-      this.wildTrains.find((w) => w.isGiant && Math.hypot(w.x - px, w.z - pz) < 62) ||
+      (ropedTrain?.isGiant ? ropedTrain : null) ||
+      this.wildTrains.find((w) => w.isGiant && Math.hypot(w.x - px, w.z - pz) < 64) ||
       null;
 
     const counts = { classic: 0, climber: 0, streamliner: 0, giant: 0 };
@@ -2116,7 +2410,13 @@ export class IronHorsesEngine {
       biome: getBiomeAt(px, pz),
       speedKmh: Math.round(Math.abs(this.mounted ? this.mountSpeed : this.playerSpeed) * 3.6),
       slopeDeg: Math.round(slope),
-      inWater: isInWater(px, pz),
+      inWater: waterNow,
+      refillingWater: this.mounted && waterNow && this.boilerWater < 99.5,
+      boilerCoal: Math.round(this.boilerCoal),
+      boilerWater: Math.round(this.boilerWater),
+      lowFuel: this.boilerCoal < 15 || this.boilerWater < 15,
+      lassoTier: this.lassoTier,
+      boilerTier: this.boilerTier,
       canClimbCurrentSlope: activeMount.stats.cliffGrip >= 60,
       cameraMode: this.cameraMode,
       gold: this.gold,
@@ -2145,6 +2445,7 @@ export class IronHorsesEngine {
         targetIsGiant: ropedTrain?.isGiant ?? false,
         tameProgress: Math.round(ropedTrain?.tameProgress ?? 0),
         tension: this.lassoTension,
+        phase: ropedTrain?.rodeoPhase ?? 'cooling',
         activeWranglers: ropedTrain ? this.countWranglersOn(ropedTrain) : 0,
         requiredWranglers: ropedTrain?.requiredWranglers ?? 1,
         canRallyPosse: nearbyGiant !== null,
@@ -2161,6 +2462,7 @@ export class IronHorsesEngine {
       musicEnabled: this.audio.isMusicEnabled(),
       coords: { x: Math.round(px), z: Math.round(pz) },
       wildCounts: counts,
+      coalVeinsAvailable: this.worldProps.getAvailableCoalVeins().length,
     };
   }
 
@@ -2171,10 +2473,12 @@ export class IronHorsesEngine {
   private exposeDebugApi(): void {
     (window as unknown as Record<string, unknown>).__IRON_HORSES__ = {
       getSnapshot: () => this.getHudSnapshot(),
-      warpToLandmark: (k: 'prairie' | 'river' | 'cliffs' | 'giants' | 'fair' | 'ranch') => this.warpToLandmark(k),
+      warpToLandmark: (k: 'prairie' | 'river' | 'cliffs' | 'giants' | 'fair' | 'ranch') =>
+        this.warpToLandmark(k),
       rallyPosse: () => this.rallyPosseOnNearbyGiant(),
       startRace: () => this.startCountyFairRace(),
       crossBreed: (a: number, b: number, name?: string) => this.crossBreed(a, b, name),
+      buyUpgrade: (kind: 'lasso' | 'boiler') => this.buyUpgrade(kind),
       toggleMount: () => this.toggleMount(),
       selectMount: (i: number) => this.selectMount(i),
       cycleCamera: () => this.cycleCameraMode(),
@@ -2186,7 +2490,9 @@ export class IronHorsesEngine {
           x: Math.round(w.x),
           z: Math.round(w.z),
           tameProgress: Math.round(w.tameProgress),
+          phase: w.rodeoPhase,
         })),
+      getCoalVeins: () => this.worldProps.getAvailableCoalVeins(),
       moveNearWild: (breed: BreedId) => {
         const t = this.wildTrains.find((w) => w.genome.breed === breed);
         if (!t) return false;
@@ -2195,6 +2501,25 @@ export class IronHorsesEngine {
         this.playerZ = t.z + 9;
         this.playerY = getTerrainHeight(this.playerX, this.playerZ);
         return true;
+      },
+      moveToCoalVein: (summit = false) => {
+        const veins = this.worldProps.getAvailableCoalVeins();
+        const v = veins.find((c) => c.isSummitApex === summit) ?? veins[0];
+        if (!v) return false;
+        if (this.mounted) {
+          this.mountX = v.x;
+          this.mountZ = v.z;
+          this.mountY = getTerrainHeight(v.x, v.z);
+        } else {
+          this.playerX = v.x;
+          this.playerZ = v.z;
+          this.playerY = getTerrainHeight(v.x, v.z);
+        }
+        return true;
+      },
+      drainBoilerForTest: () => {
+        this.boilerCoal = 40;
+        this.boilerWater = 40;
       },
     };
   }

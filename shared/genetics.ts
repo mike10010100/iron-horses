@@ -77,7 +77,10 @@ export function createStarterBluey(): LocomotiveGenome {
   };
 }
 
-export function createWildGenome(breed: Exclude<BreedId, 'hybrid'>, rng: () => number = Math.random): LocomotiveGenome {
+export function createWildGenome(
+  breed: Exclude<BreedId, 'hybrid'>,
+  rng: () => number = Math.random,
+): LocomotiveGenome {
   if (breed === 'classic') {
     const pal = pick(CLASSIC_PALETTES, rng);
     return {
@@ -250,7 +253,7 @@ export function breedLocomotives(
   parentA: LocomotiveGenome,
   parentB: LocomotiveGenome,
   customName?: string,
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
 ): LocomotiveGenome {
   // Prefer the sleeker/more specialized silhouette when mixing, or randomly pick one chassis
   const stylePriority: BodyStyle[] = [parentA.bodyStyle, parentB.bodyStyle];
@@ -262,9 +265,10 @@ export function breedLocomotives(
         : pick(stylePriority, rng);
 
   // Visual crossover: e.g. classic dark chassis + streamliner orange trim + classic red spoked wheels!
-  const primaryColor = rng() > 0.5
-    ? blendHex(parentA.primaryColor, parentB.primaryColor, randRange(0.18, 0.42, rng))
-    : blendHex(parentB.primaryColor, parentA.primaryColor, randRange(0.18, 0.42, rng));
+  const primaryColor =
+    rng() > 0.5
+      ? blendHex(parentA.primaryColor, parentB.primaryColor, randRange(0.18, 0.42, rng))
+      : blendHex(parentB.primaryColor, parentA.primaryColor, randRange(0.18, 0.42, rng));
   const secondaryColor = rng() > 0.5 ? parentB.secondaryColor : parentA.secondaryColor;
   const wheelColor =
     parentA.bodyStyle === 'classic'
@@ -299,14 +303,14 @@ export function breedLocomotives(
     : mixStat(parentA.stats.cliffGrip, parentB.stats.cliffGrip, 15, 65);
 
   const scale = Number(
-    clamp((parentA.scale + parentB.scale) * 0.5 * randRange(0.92, 1.06, rng), 0.9, 2.35).toFixed(2)
+    clamp((parentA.scale + parentB.scale) * 0.5 * randRange(0.92, 1.06, rng), 0.9, 2.35).toFixed(2),
   );
   const lengthFactor = Number(
-    clamp((parentA.lengthFactor + parentB.lengthFactor) * 0.5, 0.9, 1.4).toFixed(2)
+    clamp((parentA.lengthFactor + parentB.lengthFactor) * 0.5, 0.9, 1.4).toFixed(2),
   );
 
   const speciesTitle = hybridSpeciesTitle(parentA, parentB);
-  const name = (customName && customName.trim().toUpperCase()) || makeHybridName(parentA, parentB, rng);
+  const name = customName?.trim().toUpperCase() || makeHybridName(parentA, parentB, rng);
 
   return {
     id: nextId('hyb'),
@@ -334,6 +338,8 @@ export function breedLocomotives(
     },
     generation: Math.max(parentA.generation, parentB.generation) + 1,
     parents: [parentA.name, parentB.name],
-    whistlePitch: Number(clamp((parentA.whistlePitch + parentB.whistlePitch) * 0.5 + 0.14, 0.5, 1.7).toFixed(2)),
+    whistlePitch: Number(
+      clamp((parentA.whistlePitch + parentB.whistlePitch) * 0.5 + 0.14, 0.5, 1.7).toFixed(2),
+    ),
   };
 }
