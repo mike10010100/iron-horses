@@ -8,7 +8,11 @@ export type ModelKey =
   | 'ranch_barn'
   | 'water_tower'
   | 'saguaro_cactus'
-  | 'sandstone_arch';
+  | 'sandstone_arch'
+  | 'mesa_boulder'
+  | 'desert_bush'
+  | 'wood_crate'
+  | 'signpost';
 
 const MODEL_PATHS: Record<ModelKey, string> = {
   cowboy: './models/cowboy.glb',
@@ -18,6 +22,10 @@ const MODEL_PATHS: Record<ModelKey, string> = {
   water_tower: './models/water_tower.glb',
   saguaro_cactus: './models/saguaro_cactus.glb',
   sandstone_arch: './models/sandstone_arch.glb',
+  mesa_boulder: './models/mesa_boulder.glb',
+  desert_bush: './models/desert_bush.glb',
+  wood_crate: './models/wood_crate.glb',
+  signpost: './models/signpost.glb',
 };
 
 const loadedTemplates = new Map<ModelKey, THREE.Group>();
@@ -66,7 +74,7 @@ export function getStudioModelClone(key: ModelKey): THREE.Group | null {
   return tpl.clone(true);
 }
 
-/** Extracts the first Mesh geometry from a loaded `.glb` (ideal for InstancedMesh like Saguaro Cacti!) */
+/** Extracts the first Mesh geometry from a loaded `.glb` (ideal for single-material InstancedMesh) */
 export function getStudioModelGeometry(key: ModelKey): THREE.BufferGeometry | null {
   const tpl = loadedTemplates.get(key);
   if (!tpl) return null;
@@ -77,4 +85,23 @@ export function getStudioModelGeometry(key: ModelKey): THREE.BufferGeometry | nu
     }
   });
   return found;
+}
+
+/** Extracts all Mesh primitive parts `{ geometry, material }` from a loaded `.glb` for multi-material instancing! */
+export function getStudioModelParts(
+  key: ModelKey,
+): { geometry: THREE.BufferGeometry; material: THREE.Material }[] {
+  const tpl = loadedTemplates.get(key);
+  if (!tpl) return [];
+  const out: { geometry: THREE.BufferGeometry; material: THREE.Material }[] = [];
+  tpl.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      const m = obj as THREE.Mesh;
+      const mat = Array.isArray(m.material) ? m.material[0] : m.material;
+      if (mat) {
+        out.push({ geometry: m.geometry, material: mat });
+      }
+    }
+  });
+  return out;
 }

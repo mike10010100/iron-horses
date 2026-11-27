@@ -15,10 +15,29 @@ export interface LocomotiveVisual {
   smokestackTipLocal: THREE.Vector3;
   lassoAnchorLocal: THREE.Vector3;
   riderSeatLocal: THREE.Vector3;
-  updateAnimation(dt: number, speed: number, turnRate: number): void;
+  updateAnimation(dt: number, speed: number, turnRate: number, pitchTilt?: number, rollTilt?: number): void;
   getWorldSmokestackTip(target?: THREE.Vector3): THREE.Vector3;
   getWorldLassoAnchor(target?: THREE.Vector3): THREE.Vector3;
   getWorldRiderSeat(target?: THREE.Vector3): THREE.Vector3;
+}
+
+let cachedContactShadowTex: THREE.CanvasTexture | null = null;
+
+/** Soft radial cool-indigo contact AO shadow decal grounding every locomotive chassis & tender onto the prairie! */
+function getContactShadowTexture(): THREE.CanvasTexture {
+  if (cachedContactShadowTex) return cachedContactShadowTex;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(64, 64, 12, 64, 64, 60);
+  g.addColorStop(0, 'rgba(24, 20, 34, 0.58)');
+  g.addColorStop(0.55, 'rgba(28, 24, 40, 0.32)');
+  g.addColorStop(1, 'rgba(28, 24, 40, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  cachedContactShadowTex = new THREE.CanvasTexture(c);
+  return cachedContactShadowTex;
 }
 
 // ==================== PROCEDURAL HARD-SURFACE GEOMETRY BUILDERS ====================
@@ -527,39 +546,101 @@ export function createLocomotiveVisual(
   const studioKey = isStreamliner ? 'loco_streamliner' : 'loco_classic';
   const studioClone = getStudioModelClone(studioKey);
   if (studioClone) {
-    // UV-free weathered railroad PBR materials (3D position weathering + PMREM IBL envMap — crisp on Blender meshes!)
+    // Painterly BVH-AO weathered railroad PBR materials (vertexColors multiplies Blender BVH AO & edge wear!)
     const studioPrimaryMat = new THREE.MeshStandardMaterial({
       color: heritagePrimary,
+      vertexColors: true,
       envMap,
-      envMapIntensity: isStreamliner ? 1.25 : 0.9,
-      roughness: isStreamliner ? 0.18 : 0.36,
-      metalness: isStreamliner ? 0.68 : 0.48,
+      envMapIntensity: isStreamliner ? 0.95 : 0.52,
+      roughness: isStreamliner ? 0.28 : 0.56,
+      metalness: isStreamliner ? 0.58 : 0.32,
     });
     applyRailroadWeathering(studioPrimaryMat);
 
-    const studioIronMat = new THREE.MeshStandardMaterial({
-      color: '#1e2127',
+    const studioSecondaryMat = new THREE.MeshStandardMaterial({
+      color: heritageSecondary,
+      vertexColors: true,
       envMap,
-      envMapIntensity: 0.72,
+      envMapIntensity: 0.68,
       roughness: 0.44,
-      metalness: 0.76,
+      metalness: 0.52,
+    });
+
+    const studioIronMat = new THREE.MeshStandardMaterial({
+      color: '#23262e',
+      vertexColors: true,
+      envMap,
+      envMapIntensity: 0.64,
+      roughness: 0.5,
+      metalness: 0.68,
     });
     applyRailroadWeathering(studioIronMat);
 
+    const studioBrassMat = new THREE.MeshStandardMaterial({
+      color: '#e0b04c',
+      vertexColors: true,
+      envMap,
+      envMapIntensity: 1.15,
+      roughness: 0.26,
+      metalness: 0.86,
+    });
+
+    const studioCopperMat = new THREE.MeshStandardMaterial({
+      color: '#c47142',
+      vertexColors: true,
+      envMap,
+      envMapIntensity: 0.96,
+      roughness: 0.34,
+      metalness: 0.78,
+    });
+
+    const studioWheelMat = new THREE.MeshStandardMaterial({
+      color: genome.wheelColor,
+      vertexColors: true,
+      roughness: 0.46,
+      metalness: 0.38,
+    });
+
+    const studioSteelMat = new THREE.MeshStandardMaterial({
+      color: '#d8e0ea',
+      vertexColors: true,
+      envMap,
+      envMapIntensity: 1.0,
+      roughness: 0.24,
+      metalness: 0.86,
+    });
+
+    const studioCoalMat = new THREE.MeshStandardMaterial({
+      color: '#1b1d24',
+      vertexColors: true,
+      roughness: 0.76,
+      metalness: 0.28,
+      flatShading: true,
+    });
+
+    const studioGlassMat = new THREE.MeshStandardMaterial({
+      color: '#1a2e44',
+      vertexColors: true,
+      envMap,
+      envMapIntensity: 1.05,
+      roughness: 0.1,
+      metalness: 0.74,
+    });
+
     const slotMats: Record<string, THREE.Material> = {
       Mat_Primary: studioPrimaryMat,
-      Mat_Secondary: secondaryMat,
+      Mat_Secondary: studioSecondaryMat,
       Mat_Iron: studioIronMat,
-      Mat_Brass: brassMat,
-      Mat_Copper: copperMat,
-      Mat_Wheel: wheelMat,
-      Mat_Steel: steelRimMat,
-      Mat_Coal: coalMat,
+      Mat_Brass: studioBrassMat,
+      Mat_Copper: studioCopperMat,
+      Mat_Wheel: studioWheelMat,
+      Mat_Steel: studioSteelMat,
+      Mat_Coal: studioCoalMat,
       Mat_CabInterior: darkCabInterior,
       Mat_Glow: glowMat,
       Mat_Ember: emberMat,
       Mat_Tail: tailGlowMat,
-      Mat_Glass: glassMat,
+      Mat_Glass: studioGlassMat,
     };
 
     const mapSlot = (m: THREE.Material): THREE.Material => slotMats[m.name] ?? m;
@@ -576,6 +657,19 @@ export function createLocomotiveVisual(
       }
     });
 
+    // Soft grounded contact AO shadow decal beneath locomotive chassis (eliminates "floating on floor" look!)
+    const shadowDecalMat = new THREE.MeshBasicMaterial({
+      map: getContactShadowTexture(),
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    const locoShadow = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 7.9), shadowDecalMat);
+    locoShadow.rotation.x = -Math.PI / 2;
+    locoShadow.position.set(0, 0.05, 0.25);
+    root.add(locoShadow);
+
     const locoRoot =
       studioClone.getObjectByName(isStreamliner ? 'StreamlinerRoot' : 'LocoRoot') ?? studioClone;
     let tenderGroup: THREE.Group | null = null;
@@ -587,6 +681,10 @@ export function createLocomotiveVisual(
         if (genome.hasTender) {
           root.add(child);
           tenderGroup = child as THREE.Group;
+          const tenderShadow = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 4.6), shadowDecalMat);
+          tenderShadow.rotation.x = -Math.PI / 2;
+          tenderShadow.position.set(0, 0.05, -2.0);
+          tenderGroup.add(tenderShadow);
           for (const tChild of child.children) {
             if (tChild.name.startsWith('TenderWheel_')) {
               wheels.push(tChild);
@@ -626,11 +724,25 @@ export function createLocomotiveVisual(
       }
 
       // Unique genome-trait hard-surface attachments (Cog Climber gears & saddle tanks, Hybrid cowl, Giant twin stacks!)
+      const traitPrimary = new THREE.MeshStandardMaterial({
+        color: heritagePrimary,
+        envMap,
+        envMapIntensity: 0.78,
+        roughness: 0.44,
+        metalness: 0.38,
+      });
+      const traitIron = new THREE.MeshStandardMaterial({
+        color: '#23262e',
+        envMap,
+        envMapIntensity: 0.64,
+        roughness: 0.5,
+        metalness: 0.68,
+      });
       const traitBatch = new MaterialBatcher();
       if (isClimber) {
         const tankGeo = new RoundedBoxGeometry(0.42, 0.88, 2.65, 3, 0.08);
         for (const sx of [-1.02, 1.02]) {
-          traitBatch.add(tankGeo, studioPrimaryMat, { pos: [sx, 1.9, 0.52], castShadow: true });
+          traitBatch.add(tankGeo, traitPrimary, { pos: [sx, 1.9, 0.52], castShadow: true });
         }
         tankGeo.dispose();
         const bumper = new RoundedBoxGeometry(2.24, 0.3, 0.28, 2, 0.04);
@@ -644,11 +756,11 @@ export function createLocomotiveVisual(
       }
       if (isGiant || genome.smokestackStyle === 'twin') {
         const twinStack = createCappedStackGeo(1.24, 0.28);
-        traitBatch.add(twinStack, studioIronMat, { pos: [0, 2.74, 1.68], castShadow: true });
+        traitBatch.add(twinStack, traitIron, { pos: [0, 2.74, 1.68], castShadow: true });
         twinStack.dispose();
         const airTank = new THREE.CylinderGeometry(0.22, 0.22, 2.2, 12);
         for (const sx of [-1.12, 1.12]) {
-          traitBatch.add(airTank, studioIronMat, { pos: [sx, 1.24, 0.35], rot: [Math.PI / 2, 0, 0] });
+          traitBatch.add(airTank, traitIron, { pos: [sx, 1.24, 0.35], rot: [Math.PI / 2, 0, 0] });
         }
         airTank.dispose();
       }
@@ -690,7 +802,7 @@ export function createLocomotiveVisual(
       smokestackTipLocal,
       lassoAnchorLocal,
       riderSeatLocal,
-      updateAnimation(dt: number, speed: number, turnRate: number) {
+      updateAnimation(dt: number, speed: number, turnRate: number, pitchTilt = 0, rollTilt = 0) {
         const spin = (speed / (driveRadius * genome.scale)) * dt;
         wheelPhase += spin;
         for (const w of wheels) {
@@ -705,17 +817,22 @@ export function createLocomotiveVisual(
           cg.rotation.x += spin * 1.6;
         }
 
-        if (Math.abs(speed) > 0.4) {
-          bodyGroup.position.y = Math.abs(Math.sin(wheelPhase * 2)) * 0.04;
-          bodyGroup.rotation.z = Math.sin(wheelPhase) * 0.016 - turnRate * 0.045;
+        if (Math.abs(speed) > 0.4 || Math.abs(pitchTilt) > 0.005 || Math.abs(rollTilt) > 0.005) {
+          const chugBounce = Math.abs(speed) > 0.4 ? Math.abs(Math.sin(wheelPhase * 2)) * 0.045 : 0;
+          bodyGroup.position.y += (chugBounce - bodyGroup.position.y) * Math.min(1, dt * 16);
+          const targetRoll =
+            (Math.abs(speed) > 0.4 ? Math.sin(wheelPhase) * 0.016 : 0) - turnRate * 0.055 + rollTilt;
+          bodyGroup.rotation.z += (targetRoll - bodyGroup.rotation.z) * Math.min(1, dt * 12);
+          bodyGroup.rotation.x += (pitchTilt - bodyGroup.rotation.x) * Math.min(1, dt * 10);
         } else {
           bodyGroup.position.y *= 0.85;
           bodyGroup.rotation.z *= 0.85;
+          bodyGroup.rotation.x *= 0.85;
         }
 
         if (tenderGroup) {
-          const targetTenderYaw = Math.max(-0.52, Math.min(0.52, -turnRate * 0.38));
-          tenderAngle += (targetTenderYaw - tenderAngle) * Math.min(1, dt * 6);
+          const targetTenderYaw = Math.max(-0.58, Math.min(0.58, -turnRate * 0.42 + rollTilt * 1.4));
+          tenderAngle += (targetTenderYaw - tenderAngle) * Math.min(1, dt * 7);
           tenderGroup.rotation.y = tenderAngle;
         }
       },

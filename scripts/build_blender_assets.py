@@ -14,6 +14,7 @@ import os
 import bpy
 import bmesh
 from mathutils import Euler, Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_DIR = os.path.join(REPO_DIR, "public", "models")
@@ -232,7 +233,113 @@ def join_objects(objs, target_name, parent=None, pivot_world=(0, 0, 0)):
     return res
 
 
-def export_glb(filename):
+def _make_hemisphere_dirs(samples=12):
+    """Deterministic Fibonacci hemisphere directions (+Z hemisphere) for fast BVH AO baking."""
+    dirs = []
+    golden_angle = math.pi * (3.0 - math.sqrt(5.0))
+    for i in range(samples):
+        z = (i + 0.5) / samples  # 0..1 above surface
+        r = math.sqrt(max(0.0, 1.0 - z * z))
+        theta = golden_angle * i
+        dirs.append(Vector((math.cos(theta) * r, math.sin(theta) * r, z)).normalized())
+    return dirs
+
+
+_HEMI_DIRS = _make_hemisphere_dirs(12)
+
+
+def bake_painterly_ao(obj, ao_radius=1.2, ao_strength=0.46, ground_h=0.55, edge_boost=0.09, world_z_offset=0.0):
+    """
+    Bakes fast native C++ BVH raycasted Ambient Occlusion, ground-contact darkening,
+    and convex edge-wear highlights into Blender vertex colors (`COLOR_0` in glTF 2.0).
+    Uses painterly cool-tinted crevices & warm-tinted sun ridges for a cohesive Firewatch/BotW feel!
+    """
+    if obj is None or obj.type != "MESH" or len(obj.data.polygons) == 0:
+        return
+    mesh = obj.data
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bm.verts.ensure_lookup_table()
+    bm.normal_update()
+
+    bvh = BVHTree.FromBMesh(bm)
+    vert_cols = [None] * len(bm.verts)
+    up_fallback = Vector((0.0, 0.0, 1.0))
+    alt_fallback = Vector((1.0, 0.0, 0.0))
+
+    for idx, v in enumerate(bm.verts):
+        n = v.normal.normalized() if v.normal.length > 1e-5 else up_fallback
+        ref = alt_fallback if abs(n.z) > 0.9 else up_fallback
+        t_vec = n.cross(ref).normalized()
+        b_vec = n.cross(t_vec).normalized()
+
+        # 1. Hemisphere BVH Ambient Occlusion
+        origin = v.co + n * 0.015
+        hits = 0
+        for d in _HEMI_DIRS:
+            world_d = t_vec * d.x + b_vec * d.y + n * d.z
+            loc, _norm, _fidx, dist = bvh.ray_cast(origin, world_d, ao_radius)
+            if loc is not None and dist is not None:
+                hits += 1.0 - (dist / ao_radius) * 0.45
+        ao = 1.0 - min(1.0, (hits / len(_HEMI_DIRS))) * ao_strength
+
+        # 2. Convex edge highlight / concave crease depth from neighbor dihedral curvature
+        curv = 0.0
+        if v.link_edges:
+            for e in v.link_edges:
+                other = e.other_vert(v)
+                dv = other.co - v.co
+                l = dv.length
+                if l > 1e-5:
+                    curv += (dv / l).dot(n)
+            curv /= len(v.link_edges)
+        # Negative curv = convex ridge (catch warm sun wear); positive = concave crevice
+        wear = max(-0.14, min(edge_boost, -curv * 0.28))
+
+        # 3. Ground contact AO + gentle top-sky gradient so assets feel planted on terrain
+        wz = v.co.z + world_z_offset
+        if ground_h > 0.01:
+            gt = max(0.0, min(1.0, wz / ground_h))
+            ground_ao = 0.78 + 0.22 * (gt * gt * (3.0 - 2.0 * gt))
+        else:
+            ground_ao = 1.0
+        sky_lift = 0.96 + 0.06 * max(0.0, n.z)
+
+        # Compute target LINEAR occlusion in [0.58, 1.04], then encode to sRGB for BYTE_COLOR glTF export
+        # so Three.js sRGB->Linear decode reproduces luminous painterly AO (never crushed dark charcoal!)
+        val_lin = max(0.58, min(1.04, ao * ground_ao * sky_lift + wear * 0.75))
+        shadow_t = max(0.0, min(1.0, (0.94 - val_lin) * 2.2))
+        r_lin = max(0.0, min(1.0, val_lin * (1.01 - shadow_t * 0.04)))
+        g_lin = max(0.0, min(1.0, val_lin * (1.00 - shadow_t * 0.02)))
+        b_lin = max(0.0, min(1.0, val_lin * (0.99 + shadow_t * 0.05)))
+        vert_cols[idx] = (r_lin ** (1.0 / 2.2), g_lin ** (1.0 / 2.2), b_lin ** (1.0 / 2.2), 1.0)
+
+    bm.free()
+
+    # Store baked vertex colors in BYTE_COLOR CORNER attribute (exports cleanly as COLOR_0 in glTF 2.0!)
+    while len(mesh.color_attributes) > 0:
+        mesh.color_attributes.remove(mesh.color_attributes[0])
+    ca = mesh.color_attributes.new(name="Color", type="BYTE_COLOR", domain="CORNER")
+    for poly in mesh.polygons:
+        for loop_idx in poly.loop_indices:
+            v_idx = mesh.loops[loop_idx].vertex_index
+            ca.data[loop_idx].color = vert_cols[v_idx]
+    mesh.update()
+
+
+def export_glb(filename, ao_radius=1.2, ao_strength=0.46, ground_h=0.55):
+    # Automatically bake painterly BVH Ambient Occlusion into every mesh before exporting!
+    for obj in bpy.context.scene.objects:
+        if obj.type == "MESH":
+            wz_off = obj.matrix_world.translation.z
+            bake_painterly_ao(
+                obj,
+                ao_radius=ao_radius,
+                ao_strength=ao_strength,
+                ground_h=ground_h,
+                world_z_offset=wz_off,
+            )
+
     path = os.path.join(OUT_DIR, filename)
     bpy.ops.export_scene.gltf(
         filepath=path,
@@ -242,6 +349,7 @@ def export_glb(filename):
         export_materials="EXPORT",
         export_normals=True,
         export_tangents=False,
+        export_vertex_color="ACTIVE",
     )
     size_kb = os.path.getsize(path) / 1024.0
     print(f"  ✓ Exported {filename} ({size_kb:.1f} KB)")
@@ -390,7 +498,7 @@ def build_cowboy_glb():
     bm_band.faces.new((v_top_l, v_back, v_top_r))
     bandana = create_mesh_obj("Bandana", bm_band, m_bandana)
     add_solidify(bandana, thickness=0.024)
-    add_subsurf(bandana, 2)
+    add_subsurf(bandana, 1)
     set_smooth(bandana)
     ub_parts.append(bandana)
 
@@ -443,13 +551,13 @@ def build_cowboy_glb():
             bm_brim.faces.new((rings_b[j][si], rings_b[j][sn], rings_b[j + 1][sn], rings_b[j + 1][si]))
     brim_obj = create_mesh_obj("StetsonBrim", bm_brim, m_hat)
     add_solidify(brim_obj, thickness=0.024)
-    add_subsurf(brim_obj, 2)
+    add_subsurf(brim_obj, 1)
     set_smooth(brim_obj)
     ub_parts.append(brim_obj)
 
     # Cattleman-creased pinched Stetson crown
     bm_crown = bmesh.new()
-    bmesh.ops.create_cone(bm_crown, cap_ends=True, cap_tris=False, segments=24, radius1=0.225, radius2=0.185, depth=0.31)
+    bmesh.ops.create_cone(bm_crown, cap_ends=True, cap_tris=False, segments=20, radius1=0.225, radius2=0.185, depth=0.31)
     for v in bm_crown.verts:
         x, y, z = v.co.x, v.co.y, v.co.z
         # Elongate front-to-back
@@ -463,7 +571,7 @@ def build_cowboy_glb():
             z -= math.exp(-(x * x) / 0.011) * 0.072
         v.co = Vector((x, y, z + 2.04))
     crown_obj = create_mesh_obj("StetsonCrown", bm_crown, m_hat)
-    add_subsurf(crown_obj, 2)
+    add_subsurf(crown_obj, 1)
     set_smooth(crown_obj)
     ub_parts.append(crown_obj)
 
@@ -506,77 +614,78 @@ def build_cowboy_glb():
 # ==================== 2. MUSEUM-GRADE CLASSIC 1880s 4-4-0 LOCOMOTIVE ====================
 
 
-def build_spoked_wheel_blender(name, radius, thickness, mat_wheel, mat_steel, loc, parent):
+def build_spoked_axle_blender(name, radius, thickness, half_track, mat_wheel, mat_steel, y_pos, z_pos, parent):
+    """Builds a complete Left+Right spoked wheelset + steel axle bar as ONE single animated mesh (cuts draw calls 2x!)."""
     parts = []
-    # Flanged steel tire (Lathe around Z, then rotated around Y so axle is X!)
     hw = thickness * 0.5
     r_out = radius
     r_in = radius - 0.115
-    tire = make_lathe(
-        f"{name}_Tire",
-        [
-            (r_in, -hw),
-            (r_out + 0.055, -hw),
-            (r_out + 0.055, -hw + 0.035),
-            (r_out, -hw + 0.055),
-            (r_out, hw),
-            (r_in, hw),
-            (r_in, -hw),
-        ],
-        24,
-        mat_steel,
-        loc=loc,
-        rot=(0, math.pi / 2, 0),
-        close_caps=False,
+    # Connecting steel axle bar between left & right wheels
+    parts.append(
+        make_cylinder(f"{name}_Axle", max(0.06, radius * 0.11), max(0.06, radius * 0.11), half_track * 2.0, 8, mat_steel, loc=(0, y_pos, z_pos), rot=(0, math.pi / 2, 0))
     )
-    parts.append(tire)
-    # Hub & crankpin boss
-    hub = make_cylinder(f"{name}_Hub", radius * 0.27, radius * 0.29, thickness * 1.18, 14, mat_wheel, loc=loc, rot=(0, math.pi / 2, 0))
-    parts.append(hub)
-    # 12 tapered cylindrical spokes
-    for i in range(12):
-        a = (i / 12) * math.tau
-        sy = math.cos(a) * (radius * 0.52)
-        sz = math.sin(a) * (radius * 0.52)
-        spoke = make_cylinder(
-            f"{name}_Spoke_{i}",
-            max(0.02, radius * 0.035),
-            max(0.028, radius * 0.048),
-            radius * 0.78,
-            6,
-            mat_wheel,
-            loc=(loc[0], loc[1] + sy, loc[2] + sz),
-            rot=(a + math.pi / 2, 0, 0),
+    for sx in (-half_track, half_track):
+        loc = (sx, y_pos, z_pos)
+        tire = make_lathe(
+            f"{name}_Tire_{sx}",
+            [
+                (r_in, -hw),
+                (r_out + 0.055, -hw),
+                (r_out + 0.055, -hw + 0.035),
+                (r_out, -hw + 0.055),
+                (r_out, hw),
+                (r_in, hw),
+                (r_in, -hw),
+            ],
+            16,
+            mat_steel,
+            loc=loc,
+            rot=(0, math.pi / 2, 0),
+            close_caps=False,
         )
-        parts.append(spoke)
-    # Crescent cast-iron counterweight opposite crankpin
-    cw_bm = bmesh.new()
-    segs_c = 10
-    for j in range(segs_c):
-        a0 = -0.62 + (j / segs_c) * 1.24
-        a1 = -0.62 + ((j + 1) / segs_c) * 1.24
-        r0 = radius * 0.44
-        r1 = radius * 0.85
-        for side_x in (-thickness * 0.34, thickness * 0.34):
-            pass
-        v00 = cw_bm.verts.new((-thickness * 0.32, math.cos(a0) * r0, math.sin(a0) * r0))
-        v01 = cw_bm.verts.new((-thickness * 0.32, math.cos(a0) * r1, math.sin(a0) * r1))
-        v11 = cw_bm.verts.new((-thickness * 0.32, math.cos(a1) * r1, math.sin(a1) * r1))
-        v10 = cw_bm.verts.new((-thickness * 0.32, math.cos(a1) * r0, math.sin(a1) * r0))
-        w00 = cw_bm.verts.new((thickness * 0.32, math.cos(a0) * r0, math.sin(a0) * r0))
-        w01 = cw_bm.verts.new((thickness * 0.32, math.cos(a0) * r1, math.sin(a0) * r1))
-        w11 = cw_bm.verts.new((thickness * 0.32, math.cos(a1) * r1, math.sin(a1) * r1))
-        w10 = cw_bm.verts.new((thickness * 0.32, math.cos(a1) * r0, math.sin(a1) * r0))
-        cw_bm.faces.new((v00, v01, v11, v10))
-        cw_bm.faces.new((w10, w11, w01, w00))
-        cw_bm.faces.new((v01, w01, w11, v11))
-        cw_bm.faces.new((v10, w10, w00, v00))
-    bmesh.ops.recalc_face_normals(cw_bm, faces=cw_bm.faces)
-    cw_obj = create_mesh_obj(f"{name}_CW", cw_bm, mat_wheel, loc=loc)
-    set_smooth(cw_obj)
-    parts.append(cw_obj)
+        parts.append(tire)
+        hub = make_cylinder(f"{name}_Hub_{sx}", radius * 0.27, radius * 0.29, thickness * 1.18, 10, mat_wheel, loc=loc, rot=(0, math.pi / 2, 0))
+        parts.append(hub)
+        for i in range(8):
+            a = (i / 8) * math.tau
+            sy = math.cos(a) * (radius * 0.52)
+            sz = math.sin(a) * (radius * 0.52)
+            spoke = make_cylinder(
+                f"{name}_Spoke_{sx}_{i}",
+                max(0.02, radius * 0.036),
+                max(0.028, radius * 0.048),
+                radius * 0.78,
+                5,
+                mat_wheel,
+                loc=(loc[0], loc[1] + sy, loc[2] + sz),
+                rot=(a + math.pi / 2, 0, 0),
+            )
+            parts.append(spoke)
+        cw_bm = bmesh.new()
+        segs_c = 6
+        for j in range(segs_c):
+            a0 = -0.62 + (j / segs_c) * 1.24
+            a1 = -0.62 + ((j + 1) / segs_c) * 1.24
+            r0 = radius * 0.44
+            r1 = radius * 0.85
+            v00 = cw_bm.verts.new((-thickness * 0.32, math.cos(a0) * r0, math.sin(a0) * r0))
+            v01 = cw_bm.verts.new((-thickness * 0.32, math.cos(a0) * r1, math.sin(a0) * r1))
+            v11 = cw_bm.verts.new((-thickness * 0.32, math.cos(a1) * r1, math.sin(a1) * r1))
+            v10 = cw_bm.verts.new((-thickness * 0.32, math.cos(a1) * r0, math.sin(a1) * r0))
+            w00 = cw_bm.verts.new((thickness * 0.32, math.cos(a0) * r0, math.sin(a0) * r0))
+            w01 = cw_bm.verts.new((thickness * 0.32, math.cos(a0) * r1, math.sin(a0) * r1))
+            w11 = cw_bm.verts.new((thickness * 0.32, math.cos(a1) * r1, math.sin(a1) * r1))
+            w10 = cw_bm.verts.new((thickness * 0.32, math.cos(a1) * r0, math.sin(a1) * r0))
+            cw_bm.faces.new((v00, v01, v11, v10))
+            cw_bm.faces.new((w10, w11, w01, w00))
+            cw_bm.faces.new((v01, w01, w11, v11))
+            cw_bm.faces.new((v10, w10, w00, v00))
+        bmesh.ops.recalc_face_normals(cw_bm, faces=cw_bm.faces)
+        cw_obj = create_mesh_obj(f"{name}_CW_{sx}", cw_bm, mat_wheel, loc=loc)
+        set_smooth(cw_obj)
+        parts.append(cw_obj)
 
-    return join_objects(parts, name, parent=parent, pivot_world=loc)
+    return join_objects(parts, name, parent=parent, pivot_world=(0, y_pos, z_pos))
 
 
 def build_classic_loco_glb():
@@ -863,13 +972,12 @@ def build_classic_loco_glb():
 
     body_mesh = join_objects(body_parts, "LocoBody", parent=root, pivot_world=(0, 0, 0))
 
-    # ---- Animated Spoked Flanged Driving & Pilot Wheels + Connecting Rods ----
+    # ---- Animated Spoked Flanged Driving & Pilot Wheelsets + Connecting Rods ----
     drive_r = 0.76
     wheel_ys = [2.22, 0.06, -2.10]  # rear driver, main driver, front pilot (Blender Y)
     for wi, wy in enumerate(wheel_ys):
         r = drive_r * 0.62 if wi == 2 else drive_r
-        for si, sx in enumerate((-0.94, 0.94)):
-            build_spoked_wheel_blender(f"Wheel_{wi}_{si}", r, 0.19, m_wheel, m_steel, (sx, wy, r), parent=root)
+        build_spoked_axle_blender(f"Wheel_{wi}", r, 0.19, 0.94, m_wheel, m_steel, wy, r, parent=root)
 
     # Fluted Steel Main Connecting Rods
     for si, sx in enumerate((-1.10, 1.10)):
@@ -912,8 +1020,7 @@ def build_classic_loco_glb():
 
     join_objects(t_parts, "TenderBodyMesh", parent=tender_pivot, pivot_world=(0, hitch_y, 0))
     for twi, twy in enumerate((hitch_y + 1.15, hitch_y + t_len - 0.22)):
-        for si, sx in enumerate((-0.90, 0.90)):
-            build_spoked_wheel_blender(f"TenderWheel_{twi}_{si}", 0.46, 0.15, m_wheel, m_steel, (sx, twy, 0.46), parent=tender_pivot)
+        build_spoked_axle_blender(f"TenderWheel_{twi}", 0.46, 0.15, 0.90, m_wheel, m_steel, twy, 0.46, parent=tender_pivot)
 
     export_glb("loco_classic.glb")
 
@@ -968,7 +1075,7 @@ def build_streamliner_glb():
     shroud_bm.faces.new(rings[-1])
     bmesh.ops.recalc_face_normals(shroud_bm, faces=shroud_bm.faces)
     shroud = create_mesh_obj("AeroShroud", shroud_bm, m_pri)
-    add_subsurf(shroud, 2)
+    add_subsurf(shroud, 1)
     set_smooth(shroud)
     body_parts.append(shroud)
 
@@ -1015,8 +1122,7 @@ def build_streamliner_glb():
 
     for wi, wy in enumerate((2.1, 0.6, -0.9, -2.4)):
         r = 0.56 if wi == 3 else 0.72
-        for si, sx in enumerate((-0.90, 0.90)):
-            build_spoked_wheel_blender(f"Wheel_{wi}_{si}", r, 0.18, m_wheel, m_steel, (sx, wy, r), parent=root)
+        build_spoked_axle_blender(f"Wheel_{wi}", r, 0.18, 0.90, m_wheel, m_steel, wy, r, parent=root)
 
     for si, sx in enumerate((-1.06, 1.06)):
         rod = make_box(f"Rod_{si}", (0.08, 3.1, 0.11), m_steel, loc=(sx, 0.3, 0.72), bevel=0.02)
@@ -1039,8 +1145,7 @@ def build_streamliner_glb():
     join_objects(t_parts, "TenderBodyMesh", parent=tender_pivot, pivot_world=(0, hitch_y, 0))
 
     for twi, twy in enumerate((hitch_y + 1.05, hitch_y + 2.65)):
-        for si, sx in enumerate((-0.88, 0.88)):
-            build_spoked_wheel_blender(f"TenderWheel_{twi}_{si}", 0.45, 0.15, m_wheel, m_steel, (sx, twy, 0.45), parent=tender_pivot)
+        build_spoked_axle_blender(f"TenderWheel_{twi}", 0.45, 0.15, 0.88, m_wheel, m_steel, twy, 0.45, parent=tender_pivot)
 
     export_glb("loco_streamliner.glb")
 
@@ -1111,7 +1216,7 @@ def build_ranch_barn_glb():
     parts.append(make_cylinder("HoistPulley", 0.32, 0.32, 0.14, 14, m_iron, loc=(8.6, 0, 10.15), rot=(math.pi / 2, 0, 0)))
 
     join_objects(parts, "RanchBarn", pivot_world=(0, 0, 0))
-    export_glb("ranch_barn.glb")
+    export_glb("ranch_barn.glb", ao_radius=3.2, ao_strength=0.52, ground_h=1.35)
 
 
 # ==================== 5. BANDED RAILROAD TRESTLE WATER TOWER ====================
@@ -1166,7 +1271,7 @@ def build_water_tower_glb():
         parts.append(make_cylinder(f"Rung_{rz}", 0.03, 0.03, 0.62, 6, m_wood, loc=(0, 2.95, rz * 0.62), rot=(0, math.pi / 2, 0)))
 
     join_objects(parts, "WaterTower", pivot_world=(0, 0, 0))
-    export_glb("water_tower.glb")
+    export_glb("water_tower.glb", ao_radius=2.8, ao_strength=0.50, ground_h=1.25)
 
 
 # ==================== 6. RIBBED SONORAN SAGUARO CACTUS ====================
@@ -1206,7 +1311,6 @@ def build_saguaro_cactus_glb():
         bm.faces.new(rings[-1])
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
         obj = create_mesh_obj(name, bm, m_cactus)
-        add_subsurf(obj, 1)
         set_smooth(obj)
         return obj
 
@@ -1333,10 +1437,190 @@ def build_sandstone_arch_glb():
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     arch = create_mesh_obj("SandstoneArch", bm, m_rock)
-    # Keep crisp angular fractured rock facets (NO Subsurf smoothing!) so it looks like real carved Utah sandstone!
-    arch.data.polygons.foreach_set("use_smooth", [False] * len(arch.data.polygons))
-    arch.data.update()
-    export_glb("sandstone_arch.glb")
+    # Bevel sharp rock facet edges lightly + auto-smooth for sculpted Firewatch/BotW sandstone planes (never raw spiky tris!)
+    add_bevel(arch, width=0.14, segments=1)
+    apply_all_modifiers(arch)
+    set_smooth(arch)
+    export_glb("sandstone_arch.glb", ao_radius=6.0, ao_strength=0.55, ground_h=2.4)
+
+
+# ==================== 8. SCULPTED STRATIFIED MESA BOULDER ====================
+
+
+def build_mesa_boulder_glb():
+    reset_scene()
+    m_rock = make_mat("Mat_Boulder", (0.72, 0.36, 0.21), roughness=0.90)
+
+    # Multi-slab beveled Monument Valley red-rock boulder cluster (replaces raw icosahedrons!)
+    parts = []
+    slabs = [
+        ((0.0, 0.0, 0.72), (1.75, 1.48, 0.92), (0.04, -0.05, 0.2)),
+        ((0.95, 0.42, 0.42), (1.05, 0.96, 0.62), (-0.06, 0.08, 1.1)),
+        ((-0.88, -0.35, 0.48), (1.12, 0.92, 0.68), (0.05, 0.06, -0.8)),
+        ((0.12, -0.18, 1.32), (1.18, 0.96, 0.46), (-0.03, 0.04, 0.5)),
+    ]
+    for idx, (loc, scale, rot) in enumerate(slabs):
+        bm = bmesh.new()
+        bmesh.ops.create_icosphere(bm, subdivisions=1, radius=1.0)
+        for v in bm.verts:
+            # Stepped horizontal sandstone strata + flat mesa-style cap
+            y_flat = v.co.z
+            if y_flat > 0.52:
+                y_flat = 0.52 + (y_flat - 0.52) * 0.28
+            elif y_flat < -0.58:
+                y_flat = -0.58 + (y_flat + 0.58) * 0.25
+            ledge = 1.0 + 0.14 * math.sin(y_flat * 7.2 + idx * 1.4) + 0.08 * math.cos(v.co.x * 3.1 - v.co.y * 2.8)
+            v.co.x *= scale[0] * ledge
+            v.co.y *= scale[1] * ledge
+            v.co.z = y_flat * scale[2]
+        obj = create_mesh_obj(f"BoulderSlab_{idx}", bm, m_rock, loc=loc, rot=rot)
+        set_smooth(obj)
+        parts.append(obj)
+
+    join_objects(parts, "MesaBoulder", pivot_world=(0, 0, 0))
+    export_glb("mesa_boulder.glb", ao_radius=1.8, ao_strength=0.52, ground_h=0.65)
+
+
+# ==================== 9. PAINTERLY BOTW DESERT SAGE & CHAMISA SHRUB ====================
+
+
+def build_desert_bush_glb():
+    reset_scene()
+    m_wood = make_mat("Mat_Twig", (0.44, 0.30, 0.18), roughness=0.90)
+    m_leaf = make_mat("Mat_SageLeaf", (0.58, 0.68, 0.32), roughness=0.84)
+    m_bloom = make_mat("Mat_ChamisaBloom", (0.94, 0.78, 0.24), roughness=0.78)
+
+    parts = []
+    # Woody gnarled desert shrub stems at base
+    for i in range(5):
+        a = (i / 5) * math.tau + 0.3
+        parts.append(
+            make_tube(
+                f"Stem_{i}",
+                [(0, 0, 0.0), (math.cos(a) * 0.24, math.sin(a) * 0.24, 0.28), (math.cos(a) * 0.48, math.sin(a) * 0.48, 0.52)],
+                0.042,
+                m_wood,
+                segs=6,
+            )
+        )
+
+    # Soft organic Subsurf-sculpted painterly foliage crowns (smooth curved cushions, ZERO spiky icosahedrons!)
+    canopies = [
+        ((0.0, 0.0, 0.56), (0.64, 0.58, 0.42), m_leaf),
+        ((0.46, 0.22, 0.44), (0.48, 0.46, 0.34), m_leaf),
+        ((-0.44, 0.26, 0.46), (0.50, 0.45, 0.35), m_leaf),
+        ((0.20, -0.44, 0.42), (0.46, 0.44, 0.32), m_leaf),
+        ((-0.34, -0.36, 0.40), (0.44, 0.42, 0.30), m_leaf),
+        ((0.18, 0.08, 0.80), (0.38, 0.36, 0.28), m_bloom),
+        ((-0.22, -0.10, 0.76), (0.34, 0.32, 0.24), m_bloom),
+    ]
+    for idx, (loc, sc, mat) in enumerate(canopies):
+        bm = bmesh.new()
+        bmesh.ops.create_uvsphere(bm, u_segments=7, v_segments=5, radius=1.0)
+        for v in bm.verts:
+            puff = 0.88 + 0.16 * math.sin(v.co.x * 3.8 + idx) * math.cos(v.co.y * 3.4 - v.co.z * 2.9)
+            v.co.x *= sc[0] * puff
+            v.co.y *= sc[1] * puff
+            v.co.z *= sc[2] * puff
+        obj = create_mesh_obj(f"Canopy_{idx}", bm, mat, loc=loc)
+        set_smooth(obj)
+        parts.append(obj)
+
+    join_objects(parts, "DesertBush", pivot_world=(0, 0, 0))
+    export_glb("desert_bush.glb", ao_radius=0.85, ao_strength=0.45, ground_h=0.45)
+
+
+# ==================== 10. DESTRUCTIBLE RAILROAD FREIGHT CRATE ====================
+
+
+def build_wood_crate_glb():
+    reset_scene()
+    m_plank = make_mat("Mat_CrateWood", (0.64, 0.43, 0.24), roughness=0.84)
+    m_frame = make_mat("Mat_CrateFrame", (0.48, 0.30, 0.16), roughness=0.86)
+    m_iron = make_mat("Mat_Iron", (0.16, 0.18, 0.21), metallic=0.76, roughness=0.44)
+
+    parts = []
+    # Recessed inner wooden box
+    parts.append(make_box("CrateCore", (1.26, 1.26, 1.26), m_plank, loc=(0, 0, 0.68), bevel=0.03))
+    # Outer framed perimeter rails & corner posts
+    for sx in (-0.64, 0.64):
+        for sy in (-0.64, 0.64):
+            parts.append(make_box(f"Post_{sx}_{sy}", (0.14, 0.14, 1.36), m_frame, loc=(sx, sy, 0.68), bevel=0.02))
+            # Iron corner bracket bolts
+            for bz in (0.12, 1.24):
+                parts.append(make_box(f"Iron_{sx}_{sy}_{bz}", (0.18, 0.18, 0.14), m_iron, loc=(sx, sy, bz), bevel=0.015))
+    for sz in (0.08, 1.28):
+        for sy in (-0.64, 0.64):
+            parts.append(make_box(f"RailX_{sz}_{sy}", (1.36, 0.14, 0.14), m_frame, loc=(0, sy, sz), bevel=0.02))
+        for sx in (-0.64, 0.64):
+            parts.append(make_box(f"RailY_{sz}_{sx}", (0.14, 1.36, 0.14), m_frame, loc=(sx, 0, sz), bevel=0.02))
+    # Diagonal X-brace planks on front/back/sides
+    for sy in (-0.65, 0.65):
+        parts.append(make_box(f"DiagF_{sy}", (1.52, 0.08, 0.14), m_frame, loc=(0, sy, 0.68), rot=(0, 0.78, 0), bevel=0.015))
+    for sx in (-0.65, 0.65):
+        parts.append(make_box(f"DiagS_{sx}", (0.08, 1.52, 0.14), m_frame, loc=(sx, 0, 0.68), rot=(0.78, 0, 0), bevel=0.015))
+
+    join_objects(parts, "WoodCrate", pivot_world=(0, 0, 0))
+    export_glb("wood_crate.glb", ao_radius=0.8, ao_strength=0.48, ground_h=0.35)
+
+
+# ==================== 11. FRONTIER CROSSROADS TRAIL SIGNPOST ====================
+
+
+def build_signpost_glb():
+    reset_scene()
+    m_post = make_mat("Mat_SignTimber", (0.42, 0.28, 0.17), roughness=0.88)
+    m_board = make_mat("Mat_SignBoard", (0.68, 0.50, 0.30), roughness=0.84)
+    m_iron = make_mat("Mat_Iron", (0.18, 0.19, 0.22), metallic=0.75, roughness=0.48)
+    m_stone = make_mat("Mat_Stone", (0.62, 0.36, 0.24), roughness=0.92)
+
+    parts = []
+    # Cairn stones anchoring the base
+    for i in range(5):
+        a = (i / 5) * math.tau
+        parts.append(
+            make_sphere(
+                f"Cairn_{i}",
+                0.28 + (i % 2) * 0.08,
+                8,
+                6,
+                m_stone,
+                loc=(math.cos(a) * 0.30, math.sin(a) * 0.30, 0.16),
+                scale=(1.1, 0.9, 0.65),
+            )
+        )
+    # Main weathered timber post
+    parts.append(make_box("SignPost", (0.24, 0.24, 3.85), m_post, loc=(0, 0, 1.92), bevel=0.03))
+    parts.append(make_box("PostCap", (0.30, 0.30, 0.10), m_iron, loc=(0, 0, 3.88), bevel=0.02))
+
+    # Three directional weathered arrow boards (pointing toward Meadow, River Ford, Painted Gorge / Echo Mesa!)
+    boards = [
+        (3.42, 0.0, 1.45),
+        (2.96, 1.45, 1.38),
+        (2.50, -1.35, 1.32),
+    ]
+    for idx, (bz, yaw, length) in enumerate(boards):
+        bm = bmesh.new()
+        hw = length * 0.5
+        hh = 0.18
+        ht = 0.04
+        # Pointed arrow board silhouette along +X
+        pts = [(-hw * 0.35, -hh), (hw * 0.72, -hh), (hw, 0.0), (hw * 0.72, hh), (-hw * 0.35, hh)]
+        fv = [bm.verts.new((px, -ht, pz)) for px, pz in pts]
+        bv = [bm.verts.new((px, ht, pz)) for px, pz in pts]
+        bm.faces.new(list(reversed(fv)))
+        bm.faces.new(bv)
+        for k in range(len(pts)):
+            kn = (k + 1) % len(pts)
+            bm.faces.new((fv[k], fv[kn], bv[kn], bv[k]))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        b_obj = create_mesh_obj(f"ArrowBoard_{idx}", bm, m_board, loc=(0, 0, bz), rot=(0, 0, yaw))
+        add_bevel(b_obj, width=0.015, segments=1)
+        set_smooth(b_obj)
+        parts.append(b_obj)
+
+    join_objects(parts, "FrontierSignpost", pivot_world=(0, 0, 0))
+    export_glb("signpost.glb", ao_radius=1.0, ao_strength=0.45, ground_h=0.55)
 
 
 if __name__ == "__main__":
@@ -1348,4 +1632,8 @@ if __name__ == "__main__":
     build_water_tower_glb()
     build_saguaro_cactus_glb()
     build_sandstone_arch_glb()
-    print("All studio GLB assets generated successfully!")
+    build_mesa_boulder_glb()
+    build_desert_bush_glb()
+    build_wood_crate_glb()
+    build_signpost_glb()
+    print("All 11 studio GLB assets generated with BVH-baked painterly AO!")

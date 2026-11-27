@@ -8,20 +8,19 @@ Inspired by [@bonkbureau](https://www.instagram.com/bonkbureau/reel/DgOIq-3BgCS/
 
 ## Features
 
-- **Tug-of-War Lasso Rodeo**: Roam the sunlit prairie on foot, wind up & throw your lasso (`SPACE` / Left-Click), reel rapidly during **Boiler Cooling** windows, and give slack during **Steam Surges** so your rope doesn't snap! Dodge charging cowcatchers!
-- **Coal & Water Boiler Survival**: Locomotives burn coal and water under steam. Splash through the reflective river to **automatically scoop water**, harvest glowing **Anthracite Coal Veins** (including rich **Apex Summit Veins** perched atop the Red-Rock Mesas!), or pull into the Ranch Water Tower for a free full refill.
-- **Distinct Breeds & Living Ecology**:
-  - **Western 4-4-0s** (starting with `BLUEY` + articulated coal tender) grazing in open prairie herds
-  - **Mesa Cog Climbers** with spinning underside rack gears that climb steep red-rock sandstone cliffs to reach summit coal
-  - **Art Deco Streamliners** hunting slower classic breeds in fast packs across the eastern savanna
-  - **Colossal Giant Leviathans** wading through the river basin (high-power engines smash straight through prairie boulders!)
-- **12-Wrangler Giant Capture**: Share a room URL (`?room=FRONTIER1`) when self-hosting `npm start` for live WebSocket multiplayer — or press `P` solo (including on GitHub Pages) to rally AI cowboys into a full 12-rope circle around a Giant!
-- **County Fair 3-Lap Oval Derby**: Enter the fairgrounds (white rails, red-roofed announcer booth, cheering grandstands, spinning Ferris wheel) and press `R` to race 5 rival locomotives for gold & trophies.
-- **Cross-Breeding Corral & Ranch Gear Shop**: Mix any two breeds (`B`) into a Gen-2+ hybrid with inherited anatomy, blended livery, and hybrid vigor — and spend your winnings on **Braided Rawhide / Steel Cable** lassos and **Superheater / Turbo** boilers!
-- **Blender 5.0 Studio 3D Assets (`public/models/*.glb`)**: Real headless Blender (`bpy`) sculpted models exported to glTF 2.0 binary `.glb` — including a Subsurf+Solidify Stetson Western wrangler (face, handlebar mustache, flowing duster coat, draped bandana, holster, coiled hip lasso, spurred boots), Boolean-cut Victorian arched-window 4-4-0 steam locomotive, Art Deco Dreyfuss Streamliner, Engine Roundhouse Gambrel Barn, Banded Railroad Water Tower, pleated Sonoran Saguaro Cacti, and 28m-wide ride-through Monument Valley Natural Sandstone Arches (rebuildable via `scripts/build_blender_assets.py`).
-- **Full Solid Hitbox & Collision Physics**: Oriented Bounding Box (OBB) and circle static hitboxes across every building (Ranch Barn, Water Tower, Grandstand, Announcer Booth, Ferris Wheel towers), corral & fairground fence spans (with clean open archways/gates), sandstone arch pillars (with 18m ride-through center clearance), saguaro cactus trunks, and 380 boulders (smashable and collider-disabled by high-power Giants), plus mass-weighted Locomotive ↔ Locomotive and Cowboy ↔ Locomotive capsule collisions with deflection sparks and metallic impact audio.
-- **AAA Frontier Graphics Pipeline (`ULTRA` / `HIGH` / `BALANCED`)**: Physically-based Preetham Rayleigh+Mie golden-hour sky, baked PMREM cubemap IBL on weathered steel/brass locomotives (with glowing ember fireboxes & volumetric headlamps), real-time planar mirror river reflections, custom GLSL per-pixel sandstone-strata PBR terrain with glossy wet shorelines, up to **30,000 GPU-instanced wind-swaying 3D grass blades** driven by a 16-bit GPU terrain heightmap, sunlit volumetric smoke plumes, wheel-rut trails, and HDR `HalfFloatType` `UnrealBloomPass` + Western split-tone cinematic color grading. Press `G` (or pass `?quality=ultra|high|balanced`) to switch presets live.
-- **Spatial Canyon Foley & Interactive Multi-Track Music**: Convolution canyon reverb, authentic 5-pipe brass steam chime whistles, 7-partial cast-bronze bells (`H`), 4-beat double-acting steam cylinder chugging + rushing river splash foley, physically-modeled Karplus-Strong acoustic Western guitar exploration music, and a 4-part orchestral *William Tell Overture* finale during County Fair Derbies & 12-Wrangler Giant Hunts (`M` toggles music).
+- **Mounted Chase & Skill-Shot Wrangling**: Spawn straight in the saddle of `BLUEY` on Redrock Valley's frontier trail. Hold `SPACE` / Left-Click while galloping alongside a wild locomotive to spin up the shrinking **3D Golden Aim Ring** — release in the sweet spot for a **PERFECT CATCH**, then brake (`S`) and counter-steer while a live physical catenary rope drags the beast into submission!
+- **Tactile Locomotive Physics**: Manage live **0–100 PSI Boiler Pressure** in the **68–95% Golden Sweet-Spot** for `+18%` torque & exhaust cinders (over-redlining vents your safety valve!), kick out the tender with **`Shift` Steam Powerslide Drifts** to charge a roaring **Drift Surge**, launch off **Sculpted Dirt Jump Ramps**, and smash through **Destructible Wooden Freight Crates** for gold and steam pressure.
+- **3 Distinct Breed Hunts + Giant Rodeo**:
+  - **Prairie 4-4-0 Mustangs**: Fast open-valley herds — chase them down at full gallop, drift through canyon hairpins, and nail mounted skill-shot catches.
+  - **Painted Gorge Apex Streamliners**: Aggressive Art Deco bulls (`COPPER STREAK`) that telegraph & charge straight at you — bait them into a cliff wall, arch pillar, or boulder to **Stun** them (`2.2×` break speed!).
+  - **Echo Mesa Cog Climbers**: High-altitude rack-gear climbers guarding summit coal — ring your **Brass Bell (`H`)** from the mesa base to lure them down onto the switchbacks.
+  - **Colossal Giant Leviathans**: Wading through Turquoise Ford — share a room URL (`?room=FRONTIER1`) when self-hosting `npm start`, or press `P` solo (including on GitHub Pages) to rally 12 AI cowboys into a full 12-rope circle!
+- **Handcrafted Redrock Valley Vertical Slice**: An art-directed 880m × 880m *Firewatch × Breath of the Wild* valley connected by red-dirt frontier wagon trails, crossroads signposts, 3 ride-through sandstone arches, Iron Horse Ranch homestead, Echo Mesa switchbacks, Painted Gorge jump ramps, Turquoise Ford mirror river, and County Fair 3-Lap Oval Derby (`R`).
+- **Blender 5.0 BVH-AO Studio Asset Pipeline (11 `.glb` Models)**: Every hero structure, locomotive, cowboy, cactus, mesa boulder, desert chamisa bush, destructible freight crate, signpost, and sandstone arch is sculpted in headless Blender 5.0 (`scripts/build_blender_assets.py`) with C++ `BVHTree` raycasted Ambient Occlusion, convex edge wear, and ground-contact darkening baked directly into vertex colors (`COLOR_0`), paired with soft cool-indigo ground contact shadows.
+- **Diegetic Brass & Parchment Western HUD**: Zero emojis or generic dark-glass overlays — navigated via a sliding top **Horizon Compass Ribbon** with landmark/hunt pips, a bottom-right animated **SVG Brass Boiler Pressure Gauge + Coal/Water Sight-Tubes**, and the **Frontier Ledger (`Tab` / `B`)** for Stable, Cross-Breeding, Gear Shop, Valley Map fast-travel, and Posse Room.
+- **Full Solid Hitbox & Collision Physics**: Oriented Bounding Box (OBB) and circle static hitboxes across every building, fence span (with open gates/archways), sandstone arch pillar, saguaro cactus, crate, and boulder, plus mass-weighted Locomotive ↔ Locomotive and Cowboy ↔ Locomotive collisions with sparks and impact audio.
+- **Painterly Stylized Graphics (`ULTRA` / `HIGH` / `BALANCED`)**: Sunset-apricot to cobalt-teal sky with sculpted 3D cumulus cloud banks, PMREM IBL, real-time planar mirror river, per-pixel sandstone strata terrain, GPU-instanced root-color-matched clustered grass driven by a 512×512 terrain heightmap, volumetric smoke plumes, and HDR `UnrealBloomPass` + warm-apricot/cool-indigo Western color grading (`G` cycles quality).
+- **Spatial Canyon Foley & Interactive Soundtrack**: Convolution canyon reverb, 5-pipe steam chime whistles, 7-partial cast-bronze bells (`H`), cylinder chugging, drift hiss, wood-crate splinter impacts, acoustic Western guitar exploration music, and a 4-part orchestral *William Tell Overture* finale during Derbies & Giant Hunts (`M` toggles music).
 
 ## Running Locally
 
@@ -53,14 +52,14 @@ npm run check      # Runs lint + typecheck + unit tests + production build
 
 | Key | Action |
 | --- | --- |
-| `WASD` / Arrows | Move cowboy on foot / Throttle & steer mounted locomotive |
-| `Shift` | Sprint on foot |
-| `SPACE` / Left-Click | Hold & release to throw lasso; tap during Cooling to reel; Whistle Boost when riding |
+| `WASD` / Arrows | Throttle & steer mounted locomotive / Move cowboy on foot |
+| `Shift` | Steam Powerslide Drift (mounted, release for Drift Surge) / Sprint (on foot) |
+| `SPACE` / Left-Click | Hold & release in golden ring for Skill-Shot Lasso; tap/brake to reel |
 | `E` | Mount / Dismount active locomotive |
+| `H` | Ring brass bell (lures Echo Mesa Cog Climbers down from cliffs!) |
 | `P` | Rally 12-Wrangler Posse on a nearby Giant Leviathan |
-| `H` | Ring brass bell |
 | `R` | Start 3-Lap County Fair Derby (when at County Fairgrounds) |
-| `B` / `Tab` | Open Ranch Corral (Stable / Cross-Breed / Gear Shop / Posse Room) |
+| `Tab` / `B` | Open Frontier Ledger (Stable / Cross-Breed / Gear Shop / Valley Map / Posse) |
 | `1–9` | Quick-switch active mount from Stable |
 | `C` / Scroll Wheel | Cycle camera mode (Auto / Top-Down / Follow / Cinematic) & zoom |
 | `G` / `M` | Cycle graphics preset (`ULTRA` / `HIGH` / `BALANCED`) / Toggle soundtrack |

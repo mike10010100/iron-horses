@@ -146,13 +146,16 @@ export function createCowboyVisual(
     // Per-wrangler cloned Hat & Shirt materials so Posse & remote players get distinct Western colors
     const hatMatCache = new Map<THREE.Material, THREE.Material>();
     const shirtMatCache = new Map<THREE.Material, THREE.Material>();
-    const tintSlot = (mat: THREE.Material): THREE.Material => {
+    const tintSlot = (mat: THREE.Material, hasVertexCol: boolean): THREE.Material => {
       if (mat.name === 'Mat_Hat') {
         let cloned = hatMatCache.get(mat);
         if (!cloned) {
           cloned = mat.clone();
           if ('color' in cloned && cloned.color instanceof THREE.Color) {
             cloned.color.set(hatColor);
+          }
+          if (hasVertexCol && 'vertexColors' in cloned) {
+            (cloned as THREE.MeshStandardMaterial).vertexColors = true;
           }
           hatMatCache.set(mat, cloned);
         }
@@ -165,9 +168,15 @@ export function createCowboyVisual(
           if ('color' in cloned && cloned.color instanceof THREE.Color) {
             cloned.color.set(shirtColor);
           }
+          if (hasVertexCol && 'vertexColors' in cloned) {
+            (cloned as THREE.MeshStandardMaterial).vertexColors = true;
+          }
           shirtMatCache.set(mat, cloned);
         }
         return cloned;
+      }
+      if (hasVertexCol && 'vertexColors' in mat) {
+        (mat as THREE.MeshStandardMaterial).vertexColors = true;
       }
       return mat;
     };
@@ -175,12 +184,13 @@ export function createCowboyVisual(
     studioClone.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
+        const hasVC = Boolean(mesh.geometry.attributes.color);
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         if (Array.isArray(mesh.material)) {
-          mesh.material = mesh.material.map(tintSlot);
+          mesh.material = mesh.material.map((m) => tintSlot(m, hasVC));
         } else if (mesh.material) {
-          mesh.material = tintSlot(mesh.material);
+          mesh.material = tintSlot(mesh.material, hasVC);
         }
       }
     });

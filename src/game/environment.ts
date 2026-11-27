@@ -61,42 +61,8 @@ function createRiverRibbonGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-function createCloudPuffTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d')!;
-  ctx.clearRect(0, 0, 256, 128);
-
-  const lobes: [number, number, number, number, string][] = [
-    [128, 74, 72, 34, 'rgba(255, 246, 232, 0.55)'],
-    [82, 76, 48, 26, 'rgba(255, 244, 228, 0.48)'],
-    [176, 78, 52, 26, 'rgba(255, 244, 228, 0.45)'],
-    [116, 54, 48, 30, 'rgba(255, 252, 244, 0.65)'],
-    [152, 58, 42, 26, 'rgba(255, 250, 240, 0.58)'],
-  ];
-  for (const [cx, cy, rx, ry, col] of lobes) {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.scale(1, ry / rx);
-    const g = ctx.createRadialGradient(0, 0, rx * 0.1, 0, 0, rx);
-    g.addColorStop(0, col);
-    g.addColorStop(0.65, col.replace(/[\d.]+\)$/, '0.2)'));
-    g.addColorStop(1, 'rgba(255,250,240,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(0, 0, rx, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 /**
- * AAA Frontier Environment:
+ * Painterly Stylized Frontier Environment (Firewatch × Breath of the Wild):
  * 1. Physically-based Preetham Rayleigh + Mie Atmospheric Sky (`Sky`)
  * 2. Baked PMREM Cubemap from the live Sky for physical metallic brass/steel IBL reflections
  * 3. High-altitude drifting Western cumulus clouds (which also reflect on the river!)
@@ -113,12 +79,14 @@ export function buildFrontierEnvironment(
   const calibrateSkyShader = (s: Sky) => {
     s.material.fragmentShader = s.material.fragmentShader.replace(
       'gl_FragColor = vec4( retColor, 1.0 );',
-      `vec3 balancedSky = retColor * 0.36;
-       // Rich Western cerulean sky fading into warm golden-apricot desert horizon
+      `vec3 balancedSky = retColor * 0.34;
+       // Painterly Firewatch golden-apricot sunset horizon melting into rich turquoise-cerulean zenith!
        float hGrad = clamp(direction.y, 0.0, 1.0);
-       vec3 horizonGold = mix(balancedSky * vec3(1.22, 1.0, 0.80), vec3(0.76, 0.62, 0.44), 0.28);
-       vec3 zenithBlue  = mix(balancedSky * vec3(0.58, 0.90, 1.38), vec3(0.11, 0.34, 0.72), 0.42);
-       balancedSky = clamp(mix(horizonGold, zenithBlue, smoothstep(0.015, 0.26, hGrad)), vec3(0.0), vec3(8.0));
+       vec3 horizonApricot = mix(balancedSky * vec3(1.26, 0.96, 0.72), vec3(0.94, 0.66, 0.42), 0.44);
+       vec3 midTeal        = vec3(0.26, 0.52, 0.74);
+       vec3 zenithCobalt   = mix(balancedSky * vec3(0.48, 0.84, 1.38), vec3(0.10, 0.31, 0.62), 0.52);
+       vec3 grad = mix(horizonApricot, midTeal, smoothstep(0.01, 0.18, hGrad));
+       balancedSky = clamp(mix(grad, zenithCobalt, smoothstep(0.16, 0.52, hGrad)), vec3(0.0), vec3(8.0));
        gl_FragColor = vec4( balancedSky, 1.0 );`,
     );
     s.material.needsUpdate = true;
@@ -189,46 +157,54 @@ export function buildFrontierEnvironment(
     envMap = null;
   }
 
-  // 3. Drifting Sunlit Western Cumulus Cloud Deck overhead
+  // 3. Sculpted Painterly Stylized Cumulus Cloud Banks (warm golden cream tops + lavender-peach bellies!)
   const cloudsGroup = new THREE.Group();
-  const cloudTex = createCloudPuffTexture();
-  const cloudMat = new THREE.MeshBasicMaterial({
-    map: cloudTex,
-    transparent: true,
-    opacity: 0.72,
-    depthWrite: false,
-    side: THREE.DoubleSide,
+  const cloudMat = new THREE.MeshStandardMaterial({
+    color: '#fff1db',
+    emissive: '#d6976c',
+    emissiveIntensity: 0.24,
+    roughness: 0.96,
+    metalness: 0.0,
     fog: false,
   });
+  const puffGeo = new THREE.IcosahedronGeometry(1, 2);
 
   let s = 31415;
   const rand = () => {
     s = (s * 1664525 + 1013904223) >>> 0;
     return s / 0xffffffff;
   };
-  for (let i = 0; i < 34; i++) {
-    const angle = (i / 34) * Math.PI * 2 + rand() * 0.25;
-    const dist = 260 + rand() * 680;
-    const w = 130 + rand() * 180;
-    const h = 58 + rand() * 72;
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), cloudMat);
-    mesh.position.set(Math.cos(angle) * dist, 185 + rand() * 95, Math.sin(angle) * dist);
-    mesh.rotation.x = Math.PI / 2;
-    mesh.rotation.z = rand() * Math.PI;
-    cloudsGroup.add(mesh);
+  for (let i = 0; i < 20; i++) {
+    const angle = (i / 20) * Math.PI * 2 + rand() * 0.22;
+    const dist = 340 + rand() * 440;
+    const bank = new THREE.Group();
+    bank.position.set(Math.cos(angle) * dist, 138 + rand() * 68, Math.sin(angle) * dist);
+    bank.rotation.y = -angle + Math.PI * 0.5;
+    const lobes = 4 + Math.floor(rand() * 3);
+    for (let l = 0; l < lobes; l++) {
+      const m = new THREE.Mesh(puffGeo, cloudMat);
+      const t = (l / (lobes - 1)) * 2 - 1;
+      const rx = 22 + (1 - Math.abs(t)) * 24 + rand() * 10;
+      const ry = 10 + (1 - Math.abs(t)) * 12 + rand() * 6;
+      const rz = 16 + rand() * 12;
+      m.scale.set(rx, ry, rz);
+      m.position.set(t * 48, (1 - Math.abs(t)) * 7 + (rand() - 0.5) * 4, (rand() - 0.5) * 14);
+      bank.add(m);
+    }
+    cloudsGroup.add(bank);
   }
   scene.add(cloudsGroup);
 
-  // 4. Real-Time Planar Mirror Reflection River (`Water`!) — reflects BLUEY, Giants, smoke & red-rock mesas!
+  // 4. Real-Time Planar Mirror Reflection River (`Water`!) — vibrant desert-oasis turquoise reflections!
   const waterGeo = createRiverRibbonGeometry();
   const water = new Water(waterGeo, {
     textureWidth: quality.waterReflectionSize,
     textureHeight: quality.waterReflectionSize,
     waterNormals: textures.waterNormals,
     sunDirection: sunDirection.clone(),
-    sunColor: 0xffe6ba,
-    waterColor: 0x163848,
-    distortionScale: 1.45, // Crisp, readable mirror reflection matching bonkbureau frames 00:03-00:07!
+    sunColor: 0xffdf9e,
+    waterColor: 0x1b5c72,
+    distortionScale: 1.35,
     fog: true,
     alpha: 1.0,
   });

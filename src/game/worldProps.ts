@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { CollisionWorld } from './collision';
 import { MaterialBatcher, mergeNormalizedGeometries } from './meshBatch';
-import { getStudioModelClone, getStudioModelGeometry } from './modelRegistry';
+import { getStudioModelClone, getStudioModelGeometry, getStudioModelParts } from './modelRegistry';
 import {
   FAIR_OVAL,
   getFairOvalTrackDistance,
@@ -10,6 +10,8 @@ import {
   getRiverHalfWidth,
   getTerrainHeight,
   getTerrainSlopeDeg,
+  getTrailFactor,
+  JUMP_RAMPS,
   LANDMARKS,
   WATER_LEVEL,
   WORLD_HALF_SIZE,
@@ -57,6 +59,21 @@ interface RockRecord {
   smashed: boolean;
 }
 
+export interface SmashedCrateHit {
+  x: number;
+  y: number;
+  z: number;
+  gold: number;
+}
+
+interface CrateRecord {
+  x: number;
+  y: number;
+  z: number;
+  rot: number;
+  smashed: boolean;
+}
+
 export interface AnimatedWorldHandles {
   ferrisWheel: THREE.Group;
   crowdMesh: THREE.InstancedMesh;
@@ -65,6 +82,7 @@ export interface AnimatedWorldHandles {
   update(time: number, dt: number): void;
   tryHarvestCoal(x: number, z: number, radius: number): CoalVeinHit | null;
   trySmashBoulders(x: number, z: number, radius: number): SmashedRockHit[];
+  trySmashCrates(x: number, z: number, radius: number): SmashedCrateHit[];
   getAvailableCoalVeins(): { name: string; x: number; z: number; isSummitApex: boolean }[];
 }
 
@@ -161,10 +179,14 @@ export function populateWorldProps(
   // 3. Monument Valley Ride-Through Natural Sandstone Arches (Blender `.glb` with Pillar Hitboxes & Open Center!)
   const archCoords = buildMonumentArches(scene, collision);
 
-  // 4. Sculpted 3D Western Sagebrush, Instanced Blender Saguaro Cacti & Stratified Sandstone Boulders!
+  // 4. Frontier Wayfinding Crossroads Signposts & Destructible Railroad Freight Crates!
+  buildTrailSignposts(scene, collision);
+  const { crateMeshes, crateRecords } = buildDestructibleCrates(scene, collision);
+
+  // 5. Sculpted Blender Desert Sage Shrubs, Pleated Saguaro Cacti & Stratified Mesa Boulders!
   const { rocksMesh, rockRecords } = buildFoliageAndRocks(scene, collision, archCoords);
 
-  // 5. Interactive Anthracite Coal Veins (Prairie seams + High-value Monument Valley Summit Veins!)
+  // 6. Interactive Anthracite Coal Veins (Meadow seams + Echo Mesa Summit Golden Vein!)
   const coalVeins = buildCoalVeins(scene);
 
   const dummy = new THREE.Object3D();
@@ -243,6 +265,32 @@ export function populateWorldProps(
       }
       return hits;
     },
+    trySmashCrates(x: number, z: number, radius: number): SmashedCrateHit[] {
+      const hits: SmashedCrateHit[] = [];
+      let dirty = false;
+      for (let i = 0; i < crateRecords.length; i++) {
+        const c = crateRecords[i]!;
+        if (c.smashed) continue;
+        if (Math.hypot(c.x - x, c.z - z) < radius + 1.25) {
+          c.smashed = true;
+          collision.disableCollider(`crate-${i}`);
+          dirty = true;
+          dummy.position.set(0, -999, 0);
+          dummy.scale.set(0.001, 0.001, 0.001);
+          dummy.updateMatrix();
+          for (const mesh of crateMeshes) {
+            mesh.setMatrixAt(i, dummy.matrix);
+          }
+          hits.push({ x: c.x, y: c.y + 0.75, z: c.z, gold: 15 });
+        }
+      }
+      if (dirty) {
+        for (const mesh of crateMeshes) {
+          mesh.instanceMatrix.needsUpdate = true;
+        }
+      }
+      return hits;
+    },
     getAvailableCoalVeins() {
       return coalVeins
         .filter((v) => v.available)
@@ -260,15 +308,29 @@ function buildCoalVeins(scene: THREE.Scene): CoalVeinNode[] {
     goldBonus: number;
     isSummitApex: boolean;
   }[] = [
-    { name: 'Prairie Coal Seam', x: 78, z: 58, coalAmount: 38, goldBonus: 25, isSummitApex: false },
-    { name: 'Savanna Blackrock Seam', x: 265, z: -12, coalAmount: 40, goldBonus: 30, isSummitApex: false },
-    { name: 'Riverbend Coal Outcrop', x: -135, z: -85, coalAmount: 38, goldBonus: 25, isSummitApex: false },
-    { name: 'North Mesa Apex Anthracite', x: 70, z: -365, coalAmount: 75, goldBonus: 95, isSummitApex: true },
-    { name: 'West Butte Golden Coal', x: -445, z: -90, coalAmount: 80, goldBonus: 110, isSummitApex: true },
+    { name: 'Redrock Meadow Seam', x: 56, z: 46, coalAmount: 38, goldBonus: 25, isSummitApex: false },
+    { name: 'Painted Gorge Anthracite', x: 158, z: -76, coalAmount: 42, goldBonus: 35, isSummitApex: false },
+    { name: 'Riverbend Coal Outcrop', x: -102, z: -48, coalAmount: 38, goldBonus: 25, isSummitApex: false },
     {
-      name: 'Northeast Ridge Anthracite',
-      x: 395,
-      z: -350,
+      name: 'Echo Mesa Apex Anthracite',
+      x: LANDMARKS.cliffMesa.x,
+      z: LANDMARKS.cliffMesa.z,
+      coalAmount: 80,
+      goldBonus: 110,
+      isSummitApex: true,
+    },
+    {
+      name: 'West Butte Golden Coal',
+      x: LANDMARKS.westButte.x,
+      z: LANDMARKS.westButte.z,
+      coalAmount: 80,
+      goldBonus: 110,
+      isSummitApex: true,
+    },
+    {
+      name: 'Northeast Canyon Ridge Seam',
+      x: 265,
+      z: -185,
       coalAmount: 75,
       goldBonus: 95,
       isSummitApex: true,
@@ -422,7 +484,13 @@ function buildRanchCorral(
   const signTex = createSignTexture('IRON HORSE RANCH', 'FREE COAL/WATER · BREED [B]', '#4a2b18', '#f5d47a');
   const signMesh = new THREE.Mesh(
     new THREE.BoxGeometry(10.8, 2.65, 0.26),
-    new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.72 }),
+    new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissiveMap: signTex,
+      emissive: '#fff4dc',
+      emissiveIntensity: 0.34,
+      roughness: 0.72,
+    }),
   );
   signMesh.position.set(archX, archY + 8.65, archZ);
   group.add(signMesh);
@@ -946,22 +1014,23 @@ function createStratifiedBoulderGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Places 3 monumental Blender 5.0 ride-through Natural Sandstone Arches across the frontier.
+ * Places 3 monumental Blender 5.0 ride-through Natural Sandstone Arches across Redrock Valley.
  * Registers solid left/right base pillar hitboxes while leaving the ~18m center arch completely ride-through!
  */
 function buildMonumentArches(scene: THREE.Scene, collision: CollisionWorld): { x: number; z: number }[] {
   const specs = [
-    { id: 'arch-river', x: -108, z: 40, yaw: Math.PI * 0.5, scale: 1.0 },
-    { id: 'arch-mesa', x: 58, z: -210, yaw: 0.08, scale: 1.05 },
-    { id: 'arch-savanna', x: 215, z: -62, yaw: Math.PI * 0.48, scale: 1.0 },
+    { id: 'arch-river', x: -72, z: 16, yaw: Math.PI * 0.5, scale: 0.96 },
+    { id: 'arch-mesa', x: 34, z: -124, yaw: 0.04, scale: 1.02 },
+    { id: 'arch-gorge', x: 134, z: -56, yaw: 0.16, scale: 0.95 },
   ];
 
-  // UV-free 3D world-Y fractured red-rock sandstone shader matching our Monument Valley mesas!
+  // Painterly Firewatch red-rock sandstone shader combining 3D strata + Blender BVH-baked crevice AO (`vertexColors: true`)!
+  // Base color MUST stay '#ffffff' so `#include <color_fragment>` places pure baked BVH AO into `diffuseColor.rgb`.
   const archMat = new THREE.MeshStandardMaterial({
-    color: '#b85b35',
-    roughness: 0.93,
-    metalness: 0.03,
-    flatShading: true,
+    color: '#ffffff',
+    vertexColors: true,
+    roughness: 0.9,
+    metalness: 0.02,
   });
   archMat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
@@ -972,19 +1041,16 @@ function buildMonumentArches(scene: THREE.Scene, collision: CollisionWorld): { x
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-         float warp = sin(vArchPos.x * 0.34 + vArchPos.z * 0.28) * 0.95 + cos(vArchPos.x * 0.9 - vArchPos.z * 0.7) * 0.35;
-         float yBand = vArchPos.y + warp * 0.45;
-         float strata = sin(yBand * 1.15) * 0.5 + 0.5;
-         float thinSeam = sin(yBand * 3.8 + warp) * 0.5 + 0.5;
-         float grit = sin(vArchPos.x * 3.7 + vArchPos.y * 5.1) * cos(vArchPos.z * 4.3 - vArchPos.y * 2.9) * 0.5 + 0.5;
-         vec3 ochre = vec3(0.76, 0.45, 0.28);
-         vec3 terracotta = vec3(0.56, 0.23, 0.13);
-         vec3 ironSeam = vec3(0.32, 0.14, 0.09);
-         vec3 rockCol = mix(terracotta, ochre, strata * 0.72 + grit * 0.18);
-         rockCol = mix(rockCol, ironSeam, (thinSeam * thinSeam * thinSeam) * 0.48);
-         float baseDirt = 1.0 - smoothstep(0.0, 4.5, vArchPos.y);
-         rockCol = mix(rockCol, vec3(0.46, 0.28, 0.17), baseDirt * 0.36);
-         diffuseColor.rgb = rockCol;`,
+         float warp = sin(vArchPos.x * 0.30 + vArchPos.z * 0.25) * 0.85;
+         float yBand = vArchPos.y + warp * 0.42;
+         float strata = smoothstep(0.25, 0.75, sin(yBand * 1.05) * 0.5 + 0.5);
+         float seam = sin(yBand * 3.4 + warp) * 0.5 + 0.5;
+         vec3 apricot = vec3(0.92, 0.60, 0.38);
+         vec3 sienna  = vec3(0.72, 0.32, 0.19);
+         vec3 crevice = vec3(0.42, 0.17, 0.14);
+         vec3 rockCol = mix(sienna, apricot, strata * 0.78);
+         rockCol = mix(rockCol, crevice, (seam * seam * seam) * 0.42);
+         diffuseColor.rgb = rockCol * diffuseColor.rgb * 1.08;`,
       );
   };
 
@@ -1000,7 +1066,7 @@ function buildMonumentArches(scene: THREE.Scene, collision: CollisionWorld): { x
         }
       });
       const y = getTerrainHeight(a.x, a.z);
-      clone.position.set(a.x, y - 0.6, a.z);
+      clone.position.set(a.x, y - 0.7, a.z);
       clone.rotation.y = a.yaw;
       clone.scale.setScalar(a.scale);
       scene.add(clone);
@@ -1011,11 +1077,95 @@ function buildMonumentArches(scene: THREE.Scene, collision: CollisionWorld): { x
       const lx = side * 13.5 * a.scale;
       const px = a.x + lx * Math.cos(a.yaw);
       const pz = a.z - lx * Math.sin(a.yaw);
-      collision.addCircle(`${a.id}-pillar-${side > 0 ? 'r' : 'l'}`, px, pz, 4.5 * a.scale, false);
+      collision.addCircle(`${a.id}-pillar-${side > 0 ? 'r' : 'l'}`, px, pz, 4.4 * a.scale, false);
     }
   }
 
   return specs.map((s) => ({ x: s.x, z: s.z }));
+}
+
+function buildTrailSignposts(scene: THREE.Scene, collision: CollisionWorld): void {
+  const spots: [number, number, number][] = [
+    [-22, 98, 0.4], // Ranch Homestead exit
+    [15, 24, -0.35], // Meadow Crossroads
+    [76, 16, 0.65], // Painted Gorge fork
+    [-116, 22, -0.5], // River Ford approach
+  ];
+  spots.forEach(([x, z, yaw], idx) => {
+    const post = getStudioModelClone('signpost');
+    if (!post) return;
+    post.position.set(x, getTerrainHeight(x, z) - 0.08, z);
+    post.rotation.y = yaw;
+    scene.add(post);
+    collision.addCircle(`signpost-${idx}`, x, z, 0.55, false);
+  });
+}
+
+function buildDestructibleCrates(
+  scene: THREE.Scene,
+  collision: CollisionWorld,
+): { crateMeshes: THREE.InstancedMesh[]; crateRecords: CrateRecord[] } {
+  const crateRecords: CrateRecord[] = [];
+  const clusters: [number, number, number][] = [
+    [14, 52, 3], // Just ahead of spawn along the homestead road!
+    [-14, 44, 2],
+    [-52, 22, 3], // Leading into River Gateway Arch
+    [74, 4, 3], // Painted Gorge entry
+    [126, -20, 3], // Landing zone past Painted Gorge Jump Ramp!
+    [148, -68, 3], // Inside Streamliner Gorge loop
+    [46, -98, 3], // Echo Mesa approach road
+    [92, 138, 3], // Fairgrounds approach
+    [-24, 118, 2], // Ranch yard edge
+    [32, 10, 3], // Meadow Crossroads supply pile
+    [-112, 38, 2], // Past River Bend Jump Ramp!
+    [118, -96, 2],
+  ];
+
+  let s = 7731;
+  const rand = () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 0xffffffff;
+  };
+
+  for (const [cx, cz, count] of clusters) {
+    for (let i = 0; i < count; i++) {
+      const ox = i === 0 ? 0 : (rand() - 0.5) * 3.4;
+      const oz = i === 0 ? 0 : (rand() - 0.5) * 3.4;
+      const x = cx + ox;
+      const z = cz + oz;
+      const y = getTerrainHeight(x, z);
+      crateRecords.push({ x, y: y - 0.04, z, rot: rand() * Math.PI * 2, smashed: false });
+    }
+  }
+
+  const parts = getStudioModelParts('wood_crate');
+  const crateMeshes: THREE.InstancedMesh[] = [];
+  const dummy = new THREE.Object3D();
+
+  if (parts.length > 0 && crateRecords.length > 0) {
+    for (const part of parts) {
+      const im = new THREE.InstancedMesh(part.geometry, part.material, crateRecords.length);
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      im.castShadow = true;
+      im.receiveShadow = true;
+      crateRecords.forEach((c, idx) => {
+        dummy.position.set(c.x, c.y, c.z);
+        dummy.rotation.set(0, c.rot, 0);
+        dummy.scale.setScalar(1.05);
+        dummy.updateMatrix();
+        im.setMatrixAt(idx, dummy.matrix);
+      });
+      im.instanceMatrix.needsUpdate = true;
+      scene.add(im);
+      crateMeshes.push(im);
+    }
+  }
+
+  crateRecords.forEach((c, idx) => {
+    collision.addCircle(`crate-${idx}`, c.x, c.z, 0.95, true);
+  });
+
+  return { crateMeshes, crateRecords };
 }
 
 function buildFoliageAndRocks(
@@ -1032,100 +1182,104 @@ function buildFoliageAndRocks(
     return seed / 0xffffffff;
   };
 
-  const sageGeo = createBotanicalSagebrushGeometry();
-  const sageMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94 });
-
-  const rockGeo = createStratifiedBoulderGeometry();
-  const rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 });
-
   const sageSpots: { x: number; y: number; z: number; s: number; rot: number }[] = [];
   const cactusSpots: { x: number; y: number; z: number; s: number; rot: number }[] = [];
   const rockRecords: RockRecord[] = [];
 
-  const canPlaceFoliage = (x: number, z: number): boolean => {
+  const canPlaceProp = (x: number, z: number): boolean => {
     const oval = getFairOvalTrackDistance(x, z);
-    if (Math.hypot(x - FAIR_OVAL.cx, z - FAIR_OVAL.cz) < 105 || oval.onTrack) return false;
+    if (Math.hypot(x - FAIR_OVAL.cx, z - FAIR_OVAL.cz) < 88 || oval.onTrack) return false;
     if (Math.hypot(x - LANDMARKS.ranchCorral.x, z - LANDMARKS.ranchCorral.z) < 42) return false;
     if (Math.abs(x - getRiverCenterX(z)) < getRiverHalfWidth(z) + 5) return false;
+    if (getTrailFactor(x, z) > 0.14) return false;
+    for (const r of JUMP_RAMPS) {
+      if (Math.hypot(x - r.x, z - r.z) < 22) return false;
+    }
     for (const a of archCoords) {
-      if (Math.hypot(x - a.x, z - a.z) < 26) return false;
+      if (Math.hypot(x - a.x, z - a.z) < 24) return false;
     }
     return true;
   };
 
-  for (let i = 0; i < 1200; i++) {
-    const x = (rand() * 2 - 1) * 380;
-    const z = (rand() * 2 - 1) * 380;
-    if (!canPlaceFoliage(x, z)) continue;
-    const y = getTerrainHeight(x, z);
-    const slope = getTerrainSlopeDeg(x, z);
-    if (y < WATER_LEVEL + 0.5 || y > 9.2 || slope > 22) continue;
-
-    if (sageSpots.length < 440) {
-      sageSpots.push({ x, y: y - 0.05, z, s: 0.65 + rand() * 0.95, rot: rand() * Math.PI * 2 });
-    }
-  }
-
-  for (let i = 0; i < 2000; i++) {
-    const x = (rand() * 2 - 1) * (WORLD_HALF_SIZE - 24);
-    const z = (rand() * 2 - 1) * (WORLD_HALF_SIZE - 24);
-    if (!canPlaceFoliage(x, z)) continue;
+  for (let i = 0; i < 1800; i++) {
+    const x = (rand() * 2 - 1) * (WORLD_HALF_SIZE - 28);
+    const z = (rand() * 2 - 1) * (WORLD_HALF_SIZE - 28);
+    if (!canPlaceProp(x, z)) continue;
     const y = getTerrainHeight(x, z);
     const slope = getTerrainSlopeDeg(x, z);
     if (y < WATER_LEVEL + 0.55) continue;
 
-    if (y > 9.5 || rand() < 0.14) {
+    if (y > 8.6 || rand() < 0.13) {
       if (
-        slope < 40 &&
-        rockRecords.length < 380 &&
-        Math.hypot(x - LANDMARKS.spawn.x, z - LANDMARKS.spawn.z) > 28
+        slope < 38 &&
+        rockRecords.length < 165 &&
+        Math.hypot(x - LANDMARKS.spawn.x, z - LANDMARKS.spawn.z) > 26
       ) {
         rockRecords.push({
           x,
-          y: y - 0.4,
+          y: y - 0.25,
           z,
-          sx: 0.9 + rand() * 2.4,
-          sy: 0.6 + rand() * 1.7,
-          sz: 0.9 + rand() * 2.3,
+          sx: 0.95 + rand() * 1.9,
+          sy: 0.8 + rand() * 1.5,
+          sz: 0.95 + rand() * 1.9,
           rot: rand() * Math.PI * 2,
           smashed: false,
         });
       }
     } else if (
       slope < 18 &&
-      cactusSpots.length < 160 &&
-      rand() < 0.24 &&
-      Math.hypot(x - LANDMARKS.spawn.x, z - LANDMARKS.spawn.z) > 30
+      cactusSpots.length < 95 &&
+      rand() < 0.26 &&
+      Math.hypot(x - LANDMARKS.spawn.x, z - LANDMARKS.spawn.z) > 28
     ) {
       cactusSpots.push({ x, y: y - 0.12, z, s: 0.8 + rand() * 0.65, rot: rand() * Math.PI * 2 });
-    } else if (slope < 22 && sageSpots.length < 820) {
-      sageSpots.push({ x, y: y - 0.05, z, s: 0.65 + rand() * 1.0, rot: rand() * Math.PI * 2 });
+    } else if (slope < 22 && sageSpots.length < 260) {
+      sageSpots.push({ x, y: y - 0.06, z, s: 0.78 + rand() * 0.95, rot: rand() * Math.PI * 2 });
     }
   }
 
   const dummy = new THREE.Object3D();
   const c = new THREE.Color();
 
-  const sageMesh = new THREE.InstancedMesh(sageGeo, sageMat, sageSpots.length);
-  sageMesh.receiveShadow = true;
-  sageSpots.forEach((s, idx) => {
-    dummy.position.set(s.x, s.y, s.z);
-    dummy.scale.set(s.s, s.s * 0.92, s.s);
-    dummy.rotation.set(0, s.rot, 0);
-    dummy.updateMatrix();
-    sageMesh.setMatrixAt(idx, dummy.matrix);
-    c.set('#f2f4ea').offsetHSL((rand() - 0.5) * 0.03, 0, (rand() - 0.5) * 0.1);
-    sageMesh.setColorAt(idx, c);
-  });
-  sageMesh.instanceMatrix.needsUpdate = true;
-  if (sageMesh.instanceColor) sageMesh.instanceColor.needsUpdate = true;
-  scene.add(sageMesh);
+  // 1. Painterly Blender `desert_bush.glb` shrubs (twigs + lush sage cushions + golden chamisa blooms!)
+  const bushParts = getStudioModelParts('desert_bush');
+  if (bushParts.length > 0 && sageSpots.length > 0) {
+    for (const part of bushParts) {
+      const bushMesh = new THREE.InstancedMesh(part.geometry, part.material, sageSpots.length);
+      bushMesh.castShadow = false;
+      bushMesh.receiveShadow = true;
+      sageSpots.forEach((s, idx) => {
+        dummy.position.set(s.x, s.y, s.z);
+        dummy.scale.set(s.s, s.s * 0.92, s.s);
+        dummy.rotation.set(0, s.rot, 0);
+        dummy.updateMatrix();
+        bushMesh.setMatrixAt(idx, dummy.matrix);
+      });
+      bushMesh.instanceMatrix.needsUpdate = true;
+      scene.add(bushMesh);
+    }
+  } else {
+    const sageGeo = createBotanicalSagebrushGeometry();
+    const sageMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 });
+    const sageMesh = new THREE.InstancedMesh(sageGeo, sageMat, sageSpots.length);
+    sageMesh.receiveShadow = true;
+    sageSpots.forEach((s, idx) => {
+      dummy.position.set(s.x, s.y, s.z);
+      dummy.scale.set(s.s, s.s * 0.92, s.s);
+      dummy.rotation.set(0, s.rot, 0);
+      dummy.updateMatrix();
+      sageMesh.setMatrixAt(idx, dummy.matrix);
+    });
+    sageMesh.instanceMatrix.needsUpdate = true;
+    scene.add(sageMesh);
+  }
 
-  // 160 Instanced Blender 5.0 Pleated Sonoran Saguaro Cacti (1 single GPU draw call + solid trunk hitboxes!)
+  // 2. Instanced Blender Pleated Sonoran Saguaro Cacti with BVH-baked rib AO + solid trunk hitboxes!
   const cactusGeo = getStudioModelGeometry('saguaro_cactus');
   if (cactusGeo && cactusSpots.length > 0) {
     const cactusMat = new THREE.MeshStandardMaterial({
-      color: '#4b7438',
+      color: '#5c8444',
+      vertexColors: Boolean(cactusGeo.attributes.color),
       roughness: 0.85,
       metalness: 0.02,
     });
@@ -1138,7 +1292,7 @@ function buildFoliageAndRocks(
       dummy.rotation.set(0, sp.rot, 0);
       dummy.updateMatrix();
       cactusMesh.setMatrixAt(idx, dummy.matrix);
-      c.set('#ffffff').offsetHSL((rand() - 0.5) * 0.04, 0, (rand() - 0.5) * 0.12);
+      c.set('#ffffff').offsetHSL((rand() - 0.5) * 0.03, 0, (rand() - 0.5) * 0.1);
       cactusMesh.setColorAt(idx, c);
       collision.addCircle(`cactus-${idx}`, sp.x, sp.z, 0.55 * sp.s, false);
     });
@@ -1147,6 +1301,14 @@ function buildFoliageAndRocks(
     scene.add(cactusMesh);
   }
 
+  // 3. Instanced Blender Sculpted Mesa Boulders with BVH-baked AO + solid smashable hitboxes!
+  const studioBoulderGeo = getStudioModelGeometry('mesa_boulder');
+  const rockGeo = studioBoulderGeo ?? createStratifiedBoulderGeometry();
+  const rockMat = new THREE.MeshStandardMaterial({
+    color: studioBoulderGeo ? '#c8663e' : '#ffffff',
+    vertexColors: Boolean(rockGeo.attributes.color),
+    roughness: 0.89,
+  });
   const rocksMesh = new THREE.InstancedMesh(rockGeo, rockMat, rockRecords.length);
   rocksMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   rocksMesh.castShadow = true;
@@ -1154,12 +1316,11 @@ function buildFoliageAndRocks(
   rockRecords.forEach((r, idx) => {
     dummy.position.set(r.x, r.y, r.z);
     dummy.scale.set(r.sx, r.sy, r.sz);
-    dummy.rotation.set(rand() * 0.4, r.rot, rand() * 0.4);
+    dummy.rotation.set(0, r.rot, 0);
     dummy.updateMatrix();
     rocksMesh.setMatrixAt(idx, dummy.matrix);
-    c.set('#f6eee8').offsetHSL((rand() - 0.5) * 0.02, 0, (rand() - 0.5) * 0.1);
+    c.set('#fff5ee').offsetHSL((rand() - 0.5) * 0.02, 0, (rand() - 0.5) * 0.1);
     rocksMesh.setColorAt(idx, c);
-    // Register smashable solid boulder collider (blocks normal trains & cowboys; Giants smash & disable!)
     collision.addCircle(`rock-${idx}`, r.x, r.z, Math.max(r.sx, r.sz) * 1.48, true);
   });
   rocksMesh.instanceMatrix.needsUpdate = true;

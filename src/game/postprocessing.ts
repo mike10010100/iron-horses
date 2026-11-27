@@ -75,15 +75,15 @@ const CinematicWesternShader = {
       vec4 tex = texture2D(tDiffuse, vUv);
       vec3 col = tex.rgb;
 
-      // Golden-hour Western split-toning (warm amber highlights, cool desert-slate shadows)
+      // Painterly Firewatch × BotW warm-vs-cool split-toning (apricot highlights, luminous cool indigo shadows!)
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      vec3 shadowTint = vec3(0.95, 0.98, 1.05);
-      vec3 highlightTint = vec3(1.06, 1.01, 0.93);
-      col *= mix(shadowTint, highlightTint, smoothstep(0.08, 0.75, luma));
+      vec3 shadowTint = vec3(0.91, 0.96, 1.10);
+      vec3 highlightTint = vec3(1.07, 1.00, 0.91);
+      col *= mix(shadowTint, highlightTint, smoothstep(0.06, 0.74, luma));
 
-      // Subtle cinema vibrance boost without clipping
+      // Crisp painterly color vibrance without clipping
       float avg = (col.r + col.g + col.b) / 3.0;
-      col = max(vec3(0.0), mix(vec3(avg), col, 1.12));
+      col = max(vec3(0.0), mix(vec3(avg), col, 1.18));
 
       // Gentle warm solar atmosphere wash when camera faces the golden sun
       if (uSunVisibility > 0.001) {
@@ -134,7 +134,7 @@ export function createPostPipeline(
     composer.addPass(new RenderPass(scene, camera));
     composer.addPass(new ShaderPass(HdrSanitizeShader));
 
-    bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.24, 0.45, 0.92);
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.17, 0.42, 1.15);
     bloomPass.enabled = activeQuality.enableBloom;
     composer.addPass(bloomPass);
 

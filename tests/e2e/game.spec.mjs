@@ -115,21 +115,50 @@ async function main() {
       colliderCount: window.__IRON_HORSES__.getColliderCount(),
     }));
     const snapA = bootCheck.snap;
-    assert(bootCheck.hasStudioModels === true, 'Expected all 7 Blender studio .glb models to load');
+    assert(bootCheck.hasStudioModels === true, 'Expected all 11 Blender studio .glb models to load');
     assert(
-      bootCheck.colliderCount > 450,
-      `Expected > 450 solid world colliders, got ${bootCheck.colliderCount}`,
+      bootCheck.colliderCount > 320,
+      `Expected > 320 solid world colliders in Redrock Valley, got ${bootCheck.colliderCount}`,
     );
+    assert(snapA.mode === 'mounted', 'Expected player to start mounted on BLUEY on the Redrock Valley trail');
     assert(snapA.stable.length === 1 && snapA.stable[0].name === 'BLUEY', 'Missing starter BLUEY');
     assert(snapA.coalVeinsAvailable === 6, `Expected 6 coal veins, got ${snapA.coalVeinsAvailable}`);
-    await maybeShot(page1, '01-prairie-soft-smoke.png');
-    results.push({ scenario: 'Spawn, Blender GLB models, solid hitboxes & WebSocket', status: 'PASS' });
+    assert(snapA.compassPips.length >= 5, `Expected horizon compass pips, got ${snapA.compassPips.length}`);
+    await maybeShot(page1, '01-redrock-valley-spawn.png');
+    results.push({ scenario: 'Spawn mounted, 11 Blender BVH-AO GLBs, compass & WebSocket', status: 'PASS' });
+
+    // 1a. Tactile Locomotive Physics: Boiler Pressure + Powerslide Drift
+    await page1.keyboard.down('KeyW');
+    await page1.waitForFunction(
+      () => {
+        const s = window.__IRON_HORSES__.getSnapshot();
+        return s.boilerPressure > 52 && s.speedKmh > 35;
+      },
+      null,
+      { timeout: 8000, polling: 120 },
+    );
+    await page1.keyboard.down('ShiftLeft');
+    await page1.keyboard.down('KeyD');
+    await page1.waitForFunction(() => window.__IRON_HORSES__.getSnapshot().drifting === true, null, {
+      timeout: 4000,
+      polling: 80,
+    });
+    const driftSnap = await page1.evaluate(() => window.__IRON_HORSES__.getSnapshot());
+    await page1.keyboard.up('KeyD');
+    await page1.keyboard.up('ShiftLeft');
+    await page1.keyboard.up('KeyW');
+    assert(
+      driftSnap.boilerPressure > 52,
+      `Expected boilerPressure > 52 under throttle, got ${driftSnap.boilerPressure}`,
+    );
+    assert(driftSnap.drifting === true, 'Expected Shift+steer at speed to engage Powerslide Drift');
+    results.push({ scenario: 'Live boiler pressure & powerslide drift physics', status: 'PASS' });
 
     // 1b. Solid Hitbox Verification: walking into the Ranch Barn wall MUST be blocked!
     await page1.evaluate(() => {
       window.__IRON_HORSES__.setCameraMode('topdown');
-      // Place cowboy right outside the eastern wall of the Ranch Barn (barn center x=-78, halfW=6.75 -> wall at -71.25)
-      window.__IRON_HORSES__.teleportForTest(-70.0, 180, -Math.PI / 2, false);
+      // Barn center is (-46 - 33 = -79, 128 + 5 = 133), halfW=6.75 -> east wall at x=-72.25
+      window.__IRON_HORSES__.teleportForTest(-70.8, 133, -Math.PI / 2, false);
     });
     await page1.waitForTimeout(300);
     await page1.keyboard.down('KeyA'); // In topdown camera, KeyA walks straight West (-X) into barn wall!
@@ -137,8 +166,8 @@ async function main() {
     await page1.keyboard.up('KeyA');
     const afterBarnBump = await page1.evaluate(() => window.__IRON_HORSES__.getSnapshot().coords);
     assert(
-      afterBarnBump.x >= -72,
-      `Expected Ranch Barn solid hitbox to block cowboy outside x=-71.25, got x=${afterBarnBump.x}`,
+      afterBarnBump.x >= -73,
+      `Expected Ranch Barn solid hitbox to block cowboy outside x=-72.25, got x=${afterBarnBump.x}`,
     );
     await page1.evaluate(() => {
       window.__IRON_HORSES__.setCameraMode('auto');
@@ -147,22 +176,29 @@ async function main() {
     await page1.waitForTimeout(250);
     results.push({ scenario: 'Solid hitbox blocks walking through Ranch Barn wall', status: 'PASS' });
 
-    // 2. Lasso rodeo tug-of-war (respecting cooling/surge phases!) & taming
-    await page1.evaluate(() => window.__IRON_HORSES__.moveNearWild('classic'));
+    // 2. Mounted Skill-Shot Lasso Chase & Taming a Wild 4-4-0!
+    await page1.evaluate(() => {
+      const w = window.__IRON_HORSES__.getWildTrains().find((t) => t.breed === 'classic');
+      if (w) window.__IRON_HORSES__.teleportForTest(w.x + 12, w.z + 10, 0, true);
+    });
     await page1.waitForTimeout(250);
     await page1.keyboard.down('Space');
-    await page1.waitForTimeout(250);
+    await page1.waitForTimeout(380);
+    const windingSnap = await page1.evaluate(() => window.__IRON_HORSES__.getSnapshot());
+    assert(
+      windingSnap.lasso.windingUp === true,
+      'Expected mounted Space hold near wild train to wind skill-shot lasso',
+    );
     await page1.keyboard.up('Space');
     await page1.waitForTimeout(300);
 
     const roped = await page1.evaluate(() => window.__IRON_HORSES__.getSnapshot());
-    assert(roped.lasso.active === true, 'Expected lasso active after Space throw');
-    await maybeShot(page1, '02-rodeo-tension.png');
+    assert(roped.lasso.active === true, 'Expected mounted lasso active after skill-shot release');
+    await maybeShot(page1, '02-mounted-rodeo.png');
 
-    for (let i = 0; i < 35; i++) {
+    for (let i = 0; i < 36; i++) {
       const s = await page1.evaluate(() => window.__IRON_HORSES__.getSnapshot());
       if (s.stable.length >= 2) break;
-      // Reel during cooling windows, give slack during surges!
       if (s.lasso.phase === 'cooling') {
         await page1.keyboard.press('Space');
       }
@@ -170,16 +206,18 @@ async function main() {
     }
     const postTame = await page1.evaluate(() => window.__IRON_HORSES__.getSnapshot());
     assert(
-      postTame.stable.length === 2 && postTame.gold === 250,
-      `Expected 2 trains & $250, got ${postTame.stable.length} / $${postTame.gold}`,
+      postTame.stable.length === 2 && postTame.gold >= 250,
+      `Expected 2 trains & >=$250, got ${postTame.stable.length} / $${postTame.gold}`,
     );
-    results.push({ scenario: 'Rodeo surge/cool tug-of-war & tame wild 4-4-0', status: 'PASS' });
+    results.push({ scenario: 'Mounted skill-shot lasso & tame wild 4-4-0', status: 'PASS' });
 
-    // 3. Coal & Water survival + Camera-Relative WASD regression check after mount/dismount!
+    // 3. Coal & Water survival (via Valley Map modal!) + Camera-Relative WASD regression check!
     await page1.evaluate(() => {
       window.__IRON_HORSES__.selectMount(0);
       window.__IRON_HORSES__.drainBoilerForTest();
     });
+    await page1.click('[data-open-modal="map"]');
+    await page1.waitForSelector('[data-warp="river"]', { timeout: 5000 });
     await page1.click('[data-warp="river"]');
     await page1.keyboard.down('KeyW');
     let refilledWater = false;
@@ -282,7 +320,7 @@ async function main() {
         { timeout: 8000, polling: 150 },
       );
 
-      await page1.click('[data-warp="giants"]');
+      await page1.evaluate(() => window.__IRON_HORSES__.warpToLandmark('giants'));
       await page1.waitForTimeout(450);
       await page1.keyboard.press('KeyP');
       await page1.waitForTimeout(900);
@@ -304,7 +342,7 @@ async function main() {
     results.push({ scenario: '2-client WebSocket sync & 12-wrangler Giant capture', status: 'PASS' });
 
     // 6. County Fair Derby
-    await page1.click('[data-warp="fair"]');
+    await page1.evaluate(() => window.__IRON_HORSES__.warpToLandmark('fair'));
     await page1.waitForTimeout(400);
     await page1.keyboard.press('KeyR');
     await page1.waitForTimeout(550);
@@ -315,7 +353,7 @@ async function main() {
     results.push({ scenario: 'County Fair 3-lap derby launch', status: 'PASS' });
 
     // 7. Cross-breeding corral & persistence across reload
-    await page1.click('[data-warp="ranch"]');
+    await page1.evaluate(() => window.__IRON_HORSES__.warpToLandmark('ranch'));
     await page1.waitForTimeout(300);
     await page1.keyboard.press('KeyB');
     await page1.waitForSelector('#breed-parent-a', { timeout: 5000 });

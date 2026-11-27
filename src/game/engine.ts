@@ -51,7 +51,7 @@ export interface WildTrainEntity {
   yaw: number;
   speed: number;
   turnRate: number;
-  aiState: 'graze' | 'flee' | 'climb' | 'hunt' | 'roped' | 'giant_patrol';
+  aiState: 'graze' | 'flee' | 'climb' | 'hunt' | 'charge' | 'stunned' | 'roped' | 'giant_patrol';
   homeX: number;
   homeZ: number;
   targetYaw: number;
@@ -65,6 +65,9 @@ export interface WildTrainEntity {
   steamTimer: number;
   rodeoPhase: RodeoPhase;
   rodeoPhaseTimer: number;
+  stunTimer: number;
+  chargeTimer: number;
+  lureTimer: number;
 }
 
 interface AiWranglerEntity {
@@ -121,16 +124,29 @@ export interface RaceSnapshot {
 export interface LassoSnapshot {
   active: boolean;
   windingUp: boolean;
+  windCharge: number; // 0..1 timing needle for skill-shot catch!
+  inSweetSpot: boolean;
+  canLassoMounted: boolean;
   targetId: string | null;
   targetName: string | null;
   targetSpecies: string | null;
   targetIsGiant: boolean;
+  targetStunned: boolean;
+  targetHint: string | null;
   tameProgress: number;
   tension: number; // 0..1
   phase: RodeoPhase;
   activeWranglers: number;
   requiredWranglers: number;
   canRallyPosse: boolean;
+}
+
+export interface CompassPip {
+  id: string;
+  label: string;
+  kind: 'ranch' | 'river' | 'gorge' | 'mesa' | 'fair' | 'hunt';
+  bearingDeg: number; // -180..+180 relative to player/camera forward
+  dist: number;
 }
 
 export interface HudSnapshot {
@@ -142,6 +158,11 @@ export interface HudSnapshot {
   refillingWater: boolean;
   boilerCoal: number;
   boilerWater: number;
+  boilerPressure: number; // 0..100 live steam pressure gauge!
+  inSweetSpot: boolean;
+  drifting: boolean;
+  driftCharge: number; // 0..1
+  airborne: boolean;
   lowFuel: boolean;
   lassoTier: number;
   boilerTier: number;
@@ -155,7 +176,15 @@ export interface HudSnapshot {
   nearMount: boolean;
   nearCorral: boolean;
   nearFair: boolean;
-  nearWildTrain: { id: string; name: string; species: string; isGiant: boolean; dist: number } | null;
+  nearWildTrain: {
+    id: string;
+    name: string;
+    species: string;
+    breed: BreedId;
+    isGiant: boolean;
+    stunned: boolean;
+    dist: number;
+  } | null;
   lasso: LassoSnapshot;
   race: RaceSnapshot;
   netStatus: 'connecting' | 'connected' | 'offline';
@@ -169,6 +198,8 @@ export interface HudSnapshot {
   musicEnabled: boolean;
   qualityTier: QualityTier;
   coords: { x: number; z: number };
+  headingDeg: number;
+  compassPips: CompassPip[];
   wildCounts: { classic: number; climber: number; streamliner: number; giant: number };
   coalVeinsAvailable: number;
 }
@@ -232,22 +263,36 @@ export class IronHorsesEngine {
   private knockbackVx = 0;
   private knockbackVz = 0;
   private knockbackTimer = 0;
-  private mounted = false;
+  // Start already mounted on BLUEY facing North down the sunlit Redrock Valley trail!
+  private mounted = true;
 
-  // Stable, Boiler Survival & Upgrades
+  // Stable, Boiler Pressure, Powerslide Drift, Jump Physics & Upgrades
   private stable: LocomotiveGenome[] = [];
   private activeMountIndex = 0;
   private mountVisual!: LocomotiveVisual;
-  private mountX = LANDMARKS.spawn.x - 9;
+  private mountX = LANDMARKS.spawn.x;
   private mountY = 0;
-  private mountZ = LANDMARKS.spawn.z + 10;
-  private mountYaw = Math.PI * 0.85;
+  private mountZ = LANDMARKS.spawn.z;
+  private mountYaw = Math.PI;
   private mountSpeed = 0;
   private mountTurnRate = 0;
   private mountBoostTimer = 0;
   private mountSteamTimer = 0;
   private mountHopTimer = 0;
   private bumpSoundCooldown = 0;
+
+  private boilerPressure = 42; // 0..100 live steam pressure (70..95 = golden sweet spot!)
+  private overpressureTimer = 0;
+  private driftAngle = 0;
+  private driftCharge = 0;
+  private drifting = false;
+  private mountVy = 0;
+  private mountAirborne = false;
+  private prevGroundY = 0;
+  private mountPitchTilt = 0;
+  private mountRollTilt = 0;
+  private camShake = 0;
+  private currentFov = 50;
 
   private gold = 150;
   private trophies = 0;
@@ -287,19 +332,22 @@ export class IronHorsesEngine {
   private playerRacePrevAngle = 0;
   private playerRaceProgress = 0;
 
-  // Lasso Rodeo State
+  // Lasso Skill-Shot Rodeo State
   private lassoWinding = false;
+  private lassoWindCharge = 0;
+  private lassoWindDir = 1;
   private lassoTargetId: string | null = null;
   private lassoTension = 0.28;
   private lassoRopeLength = 15;
   private lassoTargetRing: THREE.Mesh;
+  private lassoAimRing: THREE.Mesh;
 
   // Camera
   private cameraMode: CameraMode = 'auto';
   private preRaceCameraMode: CameraMode = 'auto';
   private cameraZoom = 1.0;
-  private camPos = new THREE.Vector3(0, 32, 72);
-  private camLook = new THREE.Vector3(0, 2, 40);
+  private camPos = new THREE.Vector3(0, 14, 96);
+  private camLook = new THREE.Vector3(0, 4, 62);
 
   // Input
   private keys = new Set<string>();
@@ -313,9 +361,10 @@ export class IronHorsesEngine {
   private netSendAccum = 0;
 
   // Banners & Toasts
-  private bannerText: string | null = 'IRON HORSES';
-  private bannerSubtext: string | null = 'LASSO A WILD STEAM TRAIN [SPACE / CLICK] OR MOUNT BLUEY [E]';
-  private bannerTimer = 5.5;
+  private bannerText: string | null = 'REDROCK VALLEY';
+  private bannerSubtext: string | null =
+    'RIDE THE TRAIL [WASD] · POWERSLIDE [SHIFT] · ROPE WILD TRAINS [SPACE]';
+  private bannerTimer = 4.6;
   private toastText: string | null = null;
   private toastTimer = 0;
 
@@ -353,19 +402,21 @@ export class IronHorsesEngine {
     this.renderer.toneMappingExposure = 1.05;
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2('#dfcfba', 0.00062);
+    // Warm Firewatch golden-apricot sunset atmospheric haze framing Redrock Valley mesas!
+    this.scene.fog = new THREE.FogExp2('#e8c39b', 0.00105);
 
-    this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.5, 2800);
+    this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.5, 2200);
 
     this.textures = createProceduralTextures();
     this.env = buildFrontierEnvironment(this.scene, this.renderer, this.textures, this.quality);
     this.textures.envMap = this.env.envMap;
     this.sunOffset.copy(this.env.sunDirection).multiplyScalar(175);
 
-    const hemi = new THREE.HemisphereLight('#bcd8f5', '#8f734a', 0.78);
+    // Painterly Firewatch × BotW lighting: luminous cool cobalt sky shadow fill + warm golden sun key!
+    const hemi = new THREE.HemisphereLight('#78aee8', '#8a5844', 1.18);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight('#ffecd0', 2.6);
+    const sun = new THREE.DirectionalLight('#ffdfa8', 2.85);
     sun.position.copy(this.sunOffset);
     sun.castShadow = true;
     sun.shadow.mapSize.set(this.quality.shadowMapSize, this.quality.shadowMapSize);
@@ -401,9 +452,9 @@ export class IronHorsesEngine {
     this.scene.add(this.corralShowcase);
 
     this.lassoTargetRing = new THREE.Mesh(
-      new THREE.RingGeometry(2.6, 3.25, 28),
+      new THREE.RingGeometry(2.5, 3.05, 32),
       new THREE.MeshBasicMaterial({
-        color: '#ffd63b',
+        color: '#f2c155',
         side: THREE.DoubleSide,
         transparent: true,
         opacity: 0.78,
@@ -413,15 +464,30 @@ export class IronHorsesEngine {
     this.lassoTargetRing.visible = false;
     this.scene.add(this.lassoTargetRing);
 
+    // Shrinking golden skill-shot aiming ring around target while holding Space/Click to throw lasso!
+    this.lassoAimRing = new THREE.Mesh(
+      new THREE.RingGeometry(2.7, 3.15, 36),
+      new THREE.MeshBasicMaterial({
+        color: '#fff4c2',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.9,
+      }),
+    );
+    this.lassoAimRing.rotation.x = -Math.PI / 2;
+    this.lassoAimRing.visible = false;
+    this.scene.add(this.lassoAimRing);
+
     this.loadProgress();
 
     this.playerCowboy = createCowboyVisual(this.scene, {
       label: 'YOU',
-      labelColor: '#ffd63b',
+      labelColor: '#f5d27a',
       hatColor: '#693c21',
       shirtColor: '#a63326',
     });
     this.playerY = getTerrainHeight(this.playerX, this.playerZ);
+    this.prevGroundY = this.playerY;
     this.playerCowboy.root.position.set(this.playerX, this.playerY, this.playerZ);
     this.scene.add(this.playerCowboy.root);
 
@@ -524,54 +590,44 @@ export class IronHorsesEngine {
   }
 
   private spawnInitialEcology(): void {
-    // 1. Starter Prairie Herd near Spawn + Second Roving Prairie Herd across the expansive plains
+    // 1. Wild Prairie 4-4-0 Mustangs grazing across Redrock Meadow & River Bend (visible right ahead from spawn!)
     const prairieSpots: [number, number][] = [
-      [-10, 22],
-      [4, 16],
-      [16, 12],
-      [-20, 8],
-      [8, -8],
-      [-32, 26],
-      [38, 28],
-      [-78, -22],
-      [-62, -38],
+      [-10, 26],
+      [14, 14],
+      [-28, -4],
+      [6, -34],
+      [-56, -24],
+      [44, -22],
     ];
     prairieSpots.forEach(([x, z], idx) => {
       this.spawnWildTrain('classic', x, z, `wild-classic-${idx}`);
     });
 
-    // 2. Mountain Cog Climbers scaling the steep south terraced face of the North Monument Valley Mesa!
+    // 2. Echo Mesa Cog Climbers scaling the steep red-rock terraces of Echo Mesa! (Lure down with Bell [H]!)
     const cliffSpots: [number, number][] = [
-      [38, -292],
-      [62, -304],
-      [84, -290],
-      [56, -328],
-      [94, -318],
+      [20, -162],
+      [44, -174],
+      [34, -196],
+      [58, -166],
     ];
     cliffSpots.forEach(([x, z], idx) => {
       this.spawnWildTrain('climber', x, z, `wild-climber-${idx}`);
     });
 
-    // 3. Fast Art Deco Streamliner Predator Pack hunting wild classic prey on the Eastern Savanna!
-    const predSpots: [number, number][] = [
-      [295, -82],
-      [318, -68],
-      [282, -54],
-      [345, -88],
-    ];
-    predSpots.forEach(([x, z], idx) => {
-      this.spawnWildTrain('streamliner', x, z, `wild-streamliner-${idx}`);
-    });
-    this.spawnWildTrain('classic', 318, -36, 'wild-prey-0');
-    this.spawnWildTrain('classic', 355, -18, 'wild-prey-1');
+    // 3. Apex Streamliner Predators patrolling Painted Gorge! (Bait their charge into canyon walls/rocks to STUN!)
+    const copperStreak = createWildGenome('streamliner');
+    copperStreak.name = 'COPPER STREAK';
+    copperStreak.primaryColor = '#b84c28';
+    copperStreak.secondaryColor = '#e8c468';
+    this.spawnWildTrain('streamliner', 136, -26, 'wild-streamliner-0', copperStreak);
+    this.spawnWildTrain('streamliner', 156, -58, 'wild-streamliner-1');
+    this.spawnWildTrain('streamliner', 118, -86, 'wild-streamliner-2');
+    this.spawnWildTrain('classic', 102, -46, 'wild-prey-0');
 
-    // 4. Colossal Giant Leviathans wading in the Giant Basin & Southern River Lagoon!
+    // 4. Colossal Giant Leviathan wading in the Sunlit River Basin Lagoon!
     const g1 = createWildGenome('giant');
     g1.name = 'IRON LEVIATHAN';
-    const g2 = createWildGenome('giant');
-    g2.name = 'BIG BOY TITAN';
     this.spawnWildTrain('giant', LANDMARKS.giantBasin.x, LANDMARKS.giantBasin.z, 'giant-basin-1', g1);
-    this.spawnWildTrain('giant', -232, 190, 'giant-river-2', g2);
   }
 
   private spawnWildTrain(
@@ -620,6 +676,9 @@ export class IronHorsesEngine {
       steamTimer: Math.random() * 0.4,
       rodeoPhase: 'cooling',
       rodeoPhaseTimer: 3.2,
+      stunTimer: 0,
+      chargeTimer: 0,
+      lureTimer: 0,
     };
     this.wildTrains.push(entity);
     return entity;
@@ -657,7 +716,13 @@ export class IronHorsesEngine {
     if (code === 'Space') {
       e.preventDefault();
       if (this.mounted) {
-        this.triggerSteamBoost();
+        if (this.lassoTargetId) {
+          this.handleLassoPress();
+        } else if (this.findNearestWildTrain(this.getEffectiveLassoRange())) {
+          this.handleLassoPress();
+        } else {
+          this.triggerSteamBoost();
+        }
       } else {
         this.handleLassoPress();
       }
@@ -665,7 +730,20 @@ export class IronHorsesEngine {
       this.toggleMount();
     } else if (code === 'KeyH') {
       this.audio.playBell();
-      this.showToast('CLANG! Brass Bell rung!');
+      let lured = 0;
+      const px = this.mounted ? this.mountX : this.playerX;
+      const pz = this.mounted ? this.mountZ : this.playerZ;
+      for (const w of this.wildTrains) {
+        if (w.genome.breed === 'climber' && Math.hypot(w.x - px, w.z - pz) < 105) {
+          w.lureTimer = 11;
+          lured++;
+        }
+      }
+      this.showToast(
+        lured > 0
+          ? `Brass Bell echoed off Echo Mesa — lured ${lured} Cog Climber${lured > 1 ? 's' : ''} down!`
+          : 'CLANG! Brass Bell echoed across Redrock Valley.',
+      );
     } else if (code === 'KeyP') {
       this.rallyPosseOnNearbyGiant();
     } else if (code === 'KeyC') {
@@ -689,7 +767,7 @@ export class IronHorsesEngine {
 
   private onKeyUp = (e: KeyboardEvent): void => {
     this.keys.delete(e.code);
-    if (e.code === 'Space' && !this.mounted && this.lassoWinding) {
+    if (e.code === 'Space' && this.lassoWinding) {
       this.releaseLassoThrow();
     }
   };
@@ -699,7 +777,11 @@ export class IronHorsesEngine {
     this.audio.unlock();
     this.pointerDown = true;
     if (this.mounted) {
-      this.triggerSteamBoost();
+      if (this.lassoTargetId || this.findNearestWildTrain(this.getEffectiveLassoRange())) {
+        this.handleLassoPress();
+      } else {
+        this.triggerSteamBoost();
+      }
     } else {
       this.handleLassoPress();
     }
@@ -708,10 +790,15 @@ export class IronHorsesEngine {
   private onPointerUp = (): void => {
     if (!this.pointerDown) return;
     this.pointerDown = false;
-    if (!this.mounted && this.lassoWinding) {
+    if (this.lassoWinding) {
       this.releaseLassoThrow();
     }
   };
+
+  private getEffectiveLassoRange(): number {
+    const base = getLassoRange(this.lassoTier);
+    return this.mounted ? Math.max(36, base + 10) : base;
+  }
 
   setUiBlocked(blocked: boolean): void {
     this.uiBlocked = blocked;
@@ -895,53 +982,55 @@ export class IronHorsesEngine {
         x: LANDMARKS.spawn.x,
         z: LANDMARKS.spawn.z,
         yaw: Math.PI,
-        label: 'SUNLIT PRAIRIE',
-        sub: 'Lasso wild 4-4-0 steam herds!',
+        label: 'REDROCK MEADOW',
+        sub: 'Chase the wild 4-4-0 herd & land a mounted skill-shot lasso!',
+        autoMount: true,
       };
     } else if (key === 'river') {
       dest = {
-        x: LANDMARKS.riverFord.x + 34,
+        x: LANDMARKS.riverFord.x + 28,
         z: LANDMARKS.riverFord.z,
         yaw: -Math.PI / 2,
-        label: 'RED-ROCK RIVER FORD',
-        sub: 'Splash through the shallow river to refill Boiler Water!',
+        label: 'SUNLIT RIVER FORD',
+        sub: 'Splash across the turquoise ford to refill Boiler Water!',
         autoMount: true,
       };
     } else if (key === 'cliffs') {
       dest = {
-        x: LANDMARKS.cliffMesa.x - 4,
-        z: LANDMARKS.cliffMesa.z + 105,
+        x: LANDMARKS.cliffMesa.x,
+        z: LANDMARKS.cliffMesa.z + 68,
         yaw: Math.PI,
-        label: 'MESA CLIFFS',
-        sub: 'Tame a Cog Climber to reach rich Apex Coal Veins on the summit!',
+        label: 'ECHO MESA SWITCHBACK',
+        sub: 'Ring Bell [H] to lure Cog Climbers down, or climb to Summit Coal!',
+        autoMount: true,
       };
     } else if (key === 'giants') {
       const liveGiant = this.wildTrains.find((w) => w.isGiant);
       const gx = liveGiant ? liveGiant.x : LANDMARKS.giantBasin.x;
       const gz = liveGiant ? liveGiant.z : LANDMARKS.giantBasin.z;
       dest = {
-        x: gx + 28,
-        z: gz + 22,
+        x: gx + 26,
+        z: gz + 20,
         yaw: -Math.PI * 0.72,
-        label: 'GIANT LEVIATHAN BASIN',
-        sub: 'Press [P] to rally a 12-Wrangler Posse & rope the Giant!',
+        label: 'GIANT LAGOON BASIN',
+        sub: 'Press [P] to rally a 12-Wrangler Posse & rope the Leviathan!',
       };
     } else if (key === 'fair') {
       dest = {
         x: FAIR_OVAL.cx,
         z: FAIR_OVAL.cz - FAIR_OVAL.rz + 2,
         yaw: Math.PI / 2,
-        label: 'COUNTY FAIRGROUNDS',
+        label: 'REDROCK COUNTY FAIR',
         sub: 'Press [R] to enter the 3-Lap County Fair Derby!',
         autoMount: true,
       };
     } else {
       dest = {
         x: LANDMARKS.ranchCorral.x,
-        z: LANDMARKS.ranchCorral.z - 26,
+        z: LANDMARKS.ranchCorral.z - 25,
         yaw: 0,
         label: 'IRON HORSE RANCH',
-        sub: 'Free Coal & Water refill · Breed Hybrids & Buy Gear [B]!',
+        sub: 'Free Coal & Water refill · Breed Hybrids & Gear Shop [B]',
       };
     }
 
@@ -1030,41 +1119,83 @@ export class IronHorsesEngine {
       return;
     }
     this.lassoWinding = true;
+    this.lassoWindCharge = 0.08;
+    this.lassoWindDir = 1;
   }
 
   private releaseLassoThrow(): void {
     this.lassoWinding = false;
-    const range = getLassoRange(this.lassoTier);
+    const range = this.getEffectiveLassoRange();
     const candidate = this.findNearestWildTrain(range);
     this.audio.playLassoThrow();
 
     if (!candidate) {
-      this.showToast(`No wild steam train within ${range}m lasso range! Move closer.`);
+      this.showToast(`No wild locomotive within ${range}m lasso range! Close the gap!`);
       return;
     }
+
+    // Skill-shot timing check: releasing inside the shrinking golden bullseye awards a PERFECT CATCH!
+    const isPerfect = Math.abs(this.lassoWindCharge - 0.72) <= 0.19;
+    const wasStunned = candidate.stunTimer > 0;
+    const anchorX = this.mounted ? this.mountX : this.playerX;
+    const anchorZ = this.mounted ? this.mountZ : this.playerZ;
 
     this.lassoTargetId = candidate.id;
     candidate.aiState = 'roped';
     candidate.rodeoPhase = 'cooling';
-    candidate.rodeoPhaseTimer = candidate.genome.breed === 'streamliner' ? 2.4 : 3.2;
-    this.lassoTension = 0.25;
+    candidate.rodeoPhaseTimer = wasStunned ? 5.2 : candidate.genome.breed === 'streamliner' ? 2.5 : 3.4;
+    this.lassoTension = isPerfect ? 0.18 : 0.28;
     this.lassoRopeLength = Math.max(
-      11,
-      Math.min(range - 4, Math.hypot(candidate.x - this.playerX, candidate.z - this.playerZ)),
+      12,
+      Math.min(range - 3, Math.hypot(candidate.x - anchorX, candidate.z - anchorZ)),
     );
 
+    if (!candidate.isGiant) {
+      const catchBonus = (isPerfect ? 26 : 8) * (wasStunned ? 1.6 : 1.0);
+      candidate.tameProgress = Math.min(95, candidate.tameProgress + catchBonus);
+    }
+
     this.audio.playWhistle(candidate.genome.whistlePitch, 0.8);
+    if (isPerfect) {
+      this.audio.playBell();
+      this.camShake = Math.max(this.camShake, 0.24);
+      const anchor = candidate.visual.getWorldLassoAnchor(this.tmpVecA);
+      for (let i = 0; i < 12; i++) {
+        this.particles.emit(
+          'spark',
+          anchor.x,
+          anchor.y,
+          anchor.z,
+          (Math.random() - 0.5) * 8,
+          3 + Math.random() * 4,
+          (Math.random() - 0.5) * 8,
+          1.35,
+        );
+      }
+    }
 
     if (candidate.isGiant) {
       this.showBanner(
-        `ROPED GIANT: ${candidate.genome.name}!`,
-        'PRESS [P] TO RALLY 12 WRANGLERS & BRING IT DOWN!',
+        `ROPED LEVIATHAN: ${candidate.genome.name}`,
+        'PRESS [P] TO RALLY 12 WRANGLERS & BRING IT DOWN',
         4.2,
       );
       this.audio.startGallopFanfare();
       this.net.sendGiantPull(candidate.id, true, this.countAiPosseOn(candidate.id));
+    } else if (wasStunned) {
+      this.showToast(`STUNNED CATCH on ${candidate.genome.name}! Brake [S] & tap [SPACE] to break it fast!`);
+    } else if (isPerfect) {
+      this.showToast(
+        this.mounted
+          ? `PERFECT CATCH (+26%)! Brake [S] & counter-steer to slow ${candidate.genome.name}!`
+          : `PERFECT CATCH (+26%)! Reel [SPACE] during Cooling windows!`,
+      );
     } else {
-      this.showToast(`Roped ${candidate.genome.name}! Tap [SPACE] while COOLING — hold off during SURGES!`);
+      this.showToast(
+        this.mounted
+          ? `Roped ${candidate.genome.name}! Brake [S] or tap [SPACE] during Cooling — ease off on Surges!`
+          : `Roped ${candidate.genome.name}! Tap [SPACE] while COOLING — hold off during SURGES!`,
+      );
     }
   }
 
@@ -1757,6 +1888,19 @@ export class IronHorsesEngine {
     if (this.bumpSoundCooldown > 0) {
       this.bumpSoundCooldown = Math.max(0, this.bumpSoundCooldown - dt);
     }
+    if (this.camShake > 0) {
+      this.camShake = Math.max(0, this.camShake - dt * 1.85);
+    }
+    if (this.lassoWinding) {
+      this.lassoWindCharge += this.lassoWindDir * dt * 1.55;
+      if (this.lassoWindCharge >= 1.0) {
+        this.lassoWindCharge = 1.0;
+        this.lassoWindDir = -1;
+      } else if (this.lassoWindCharge <= 0.12) {
+        this.lassoWindCharge = 0.12;
+        this.lassoWindDir = 1;
+      }
+    }
   }
 
   private updateOnFootPlayer(dt: number): void {
@@ -1977,11 +2121,13 @@ export class IronHorsesEngine {
 
     let throttle = 0;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) throttle += 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) throttle -= 0.7;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) throttle -= 0.85;
 
     let steer = 0;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) steer += 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) steer -= 1;
+
+    const shiftHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
 
     if (this.raceState.active && this.raceState.countdown > 0) {
       throttle = 0;
@@ -1993,71 +2139,197 @@ export class IronHorsesEngine {
     }
 
     const waterNow = isInWater(this.mountX, this.mountZ);
-    // Automatic river boiler refill!
     if (waterNow && this.boilerWater < 100) {
-      this.boilerWater = Math.min(100, this.boilerWater + 30 * dt);
+      this.boilerWater = Math.min(100, this.boilerWater + 32 * dt);
     }
 
-    // Consume Coal & Water gently while under steam (skipped during Fair countdown)
+    // ==================== LIVE BOILER PRESSURE & GOLDEN SWEET-SPOT ====================
+    if (throttle > 0) {
+      this.boilerPressure = Math.min(100, this.boilerPressure + (26 + (this.drifting ? 10 : 0)) * dt);
+    } else if (throttle < 0) {
+      this.boilerPressure = Math.max(18, this.boilerPressure - 24 * dt);
+    } else {
+      this.boilerPressure += (38 - this.boilerPressure) * Math.min(1, dt * 1.4);
+    }
+
+    if (this.boilerPressure >= 99 && throttle > 0 && this.mountBoostTimer <= 0) {
+      this.overpressureTimer += dt;
+      if (this.overpressureTimer >= 1.65) {
+        this.overpressureTimer = 0;
+        this.boilerPressure = 62;
+        this.audio.playSteamVent(0.55);
+        this.camShake = Math.max(this.camShake, 0.22);
+        const tip = this.mountVisual.getWorldSmokestackTip(this.tmpVecA);
+        for (let i = 0; i < 8; i++) {
+          this.particles.emit(
+            'steam',
+            tip.x + (Math.random() - 0.5) * 0.5,
+            tip.y,
+            tip.z + (Math.random() - 0.5) * 0.5,
+            (Math.random() - 0.5) * 3,
+            5 + Math.random() * 3,
+            (Math.random() - 0.5) * 3,
+            genome.scale * 1.5,
+          );
+        }
+        this.showToast(
+          'SAFETY VALVE BLOWOFF! Feather throttle or Powerslide [SHIFT] in the 70-95% Sweet Spot!',
+        );
+      }
+    } else {
+      this.overpressureTimer = Math.max(0, this.overpressureTimer - dt * 2.0);
+    }
+
+    const inSweetSpot = this.boilerPressure >= 68 && this.boilerPressure <= 95;
+    const sweetMult = inSweetSpot ? 1.18 : 1.0;
+
+    // ==================== STEAM POWERSLIDE DRIFT & SURGE BOOST ====================
+    const wantsDrift = shiftHeld && !this.mountAirborne && this.mountSpeed > 8.5;
+    if (wantsDrift) {
+      this.drifting = true;
+      const targetDrift = steer !== 0 ? steer * 0.42 : this.driftAngle * 0.92;
+      this.driftAngle += (targetDrift - this.driftAngle) * Math.min(1, dt * 7.5);
+      this.driftCharge = Math.min(1, this.driftCharge + (0.48 + Math.abs(steer) * 0.44) * dt);
+
+      if (Math.random() < 0.72) {
+        const rx = Math.cos(this.mountYaw) * 1.3 * genome.scale;
+        const rz = -Math.sin(this.mountYaw) * 1.3 * genome.scale;
+        for (const s of [-1, 1]) {
+          this.particles.emit(
+            'spark',
+            this.mountX + rx * s,
+            this.mountY + 0.35,
+            this.mountZ + rz * s,
+            -Math.sin(this.mountYaw) * 4 + (Math.random() - 0.5) * 3,
+            1.6 + Math.random() * 2.2,
+            -Math.cos(this.mountYaw) * 4 + (Math.random() - 0.5) * 3,
+            0.95,
+          );
+        }
+        this.particles.emit(
+          'dust',
+          this.mountX - Math.sin(this.mountYaw) * 2.5 * genome.scale,
+          this.mountY + 0.3,
+          this.mountZ - Math.cos(this.mountYaw) * 2.5 * genome.scale,
+          (Math.random() - 0.5) * 3,
+          1.4,
+          (Math.random() - 0.5) * 3,
+          genome.scale * 1.25,
+        );
+      }
+    } else {
+      if (this.drifting && this.driftCharge >= 0.34) {
+        this.mountBoostTimer = Math.max(this.mountBoostTimer, 1.35 * this.driftCharge);
+        this.boilerPressure = Math.min(92, Math.max(this.boilerPressure, 78));
+        this.audio.playSteamVent(0.45);
+        this.audio.playWhistle(genome.whistlePitch * 1.06, 0.45);
+        this.camShake = Math.max(this.camShake, 0.24);
+      }
+      this.drifting = false;
+      this.driftCharge = Math.max(0, this.driftCharge - dt * 2.5);
+      this.driftAngle *= Math.max(0, 1 - 9.0 * dt);
+    }
+
     const burnMult = getBoilerBurnMultiplier(this.boilerTier);
     const speedRatio = Math.abs(this.mountSpeed) / Math.max(1, stats.topSpeed);
     if (speedRatio > 0.08 && !this.raceState.active) {
-      this.boilerCoal = Math.max(0, this.boilerCoal - speedRatio * 1.15 * burnMult * dt);
+      this.boilerCoal = Math.max(0, this.boilerCoal - speedRatio * 1.05 * burnMult * dt);
       if (!waterNow) {
-        this.boilerWater = Math.max(0, this.boilerWater - speedRatio * 1.35 * burnMult * dt);
+        this.boilerWater = Math.max(0, this.boilerWater - speedRatio * 1.25 * burnMult * dt);
       }
     }
 
     const lowFuel = this.boilerCoal < 5 || this.boilerWater < 5;
-    const fuelMult = lowFuel ? 0.5 : 1.0;
-    const turboBonus = this.boilerTier >= 3 ? 1.1 : 1.0;
-    const boostMult = this.mountBoostTimer > 0 ? 1.34 : 1.0;
+    const fuelMult = lowFuel ? 0.55 : 1.0;
+    const turboBonus = this.boilerTier >= 3 ? 1.12 : 1.0;
+    const boostMult = this.mountBoostTimer > 0 ? 1.36 : 1.0;
     const waterMult = waterNow ? stats.waterFording : 1.0;
-    const maxSpeed = stats.topSpeed * boostMult * waterMult * fuelMult * turboBonus;
+    const maxSpeed = stats.topSpeed * sweetMult * boostMult * waterMult * fuelMult * turboBonus;
 
     if (throttle !== 0) {
-      this.mountSpeed += throttle * stats.acceleration * boostMult * fuelMult * dt;
+      const accelBonus = throttle > 0 ? sweetMult * boostMult : 1.65;
+      this.mountSpeed += throttle * stats.acceleration * accelBonus * fuelMult * dt;
     } else {
-      this.mountSpeed *= Math.max(0, 1 - 2.2 * dt);
+      this.mountSpeed *= Math.max(0, 1 - 2.0 * dt);
       if (Math.abs(this.mountSpeed) < 0.15) this.mountSpeed = 0;
     }
     this.mountSpeed = Math.max(-maxSpeed * 0.45, Math.min(maxSpeed, this.mountSpeed));
 
     const speedFactor = Math.min(1, Math.abs(this.mountSpeed) / 6 + 0.35);
     const revSign = this.mountSpeed < -0.2 ? -1 : 1;
-    this.mountTurnRate = steer * stats.handling * speedFactor * revSign;
+    const driftTurnMult = this.drifting ? 1.48 : 1.0;
+    this.mountTurnRate = steer * stats.handling * driftTurnMult * speedFactor * revSign;
     this.mountYaw += this.mountTurnRate * dt;
 
-    const fwdX = Math.sin(this.mountYaw);
-    const fwdZ = Math.cos(this.mountYaw);
+    const travelYaw = this.mountYaw - this.driftAngle * 0.58;
+    const fwdX = Math.sin(travelYaw);
+    const fwdZ = Math.cos(travelYaw);
 
     const candX = this.clampWorld(this.mountX + fwdX * this.mountSpeed * dt);
     const candZ = this.clampWorld(this.mountZ + fwdZ * this.mountSpeed * dt);
 
-    const currY = getTerrainHeight(this.mountX, this.mountZ);
-    const candY = getTerrainHeight(candX, candZ);
+    const currGroundY = getTerrainHeight(this.mountX, this.mountZ);
+    const candGroundY = getTerrainHeight(candX, candZ);
     const slopeDeg = getTerrainSlopeDeg(candX, candZ);
 
-    const maxClimbDeg = stats.cliffGrip >= 60 ? 78 : 26 + stats.cliffGrip * 0.25;
-    if (candY > currY && slopeDeg > maxClimbDeg) {
+    const maxClimbDeg = stats.cliffGrip >= 60 ? 78 : 29 + stats.cliffGrip * 0.25;
+    if (!this.mountAirborne && candGroundY > currGroundY && slopeDeg > maxClimbDeg) {
       this.mountSpeed = Math.min(this.mountSpeed, -2.5);
       if (!this.toastText) {
-        this.showToast('Too steep! Tame a Mesa Cog Climber (or breed a Cliff Hybrid) to scale these cliffs!');
+        this.showToast('Too steep! Ring Bell [H] to lure a Mesa Cog Climber down from Echo Mesa!');
       }
     } else {
       this.mountX = candX;
       this.mountZ = candZ;
-      if (candY > currY + 0.05 && slopeDeg > 28 && stats.cliffGrip >= 60 && Math.random() < 0.4) {
-        this.particles.emit('spark', this.mountX, currY + 0.5, this.mountZ, -fwdX * 3, 2, -fwdZ * 3, 1.1);
+      if (candGroundY > currGroundY + 0.05 && slopeDeg > 28 && stats.cliffGrip >= 60 && Math.random() < 0.4) {
+        this.particles.emit(
+          'spark',
+          this.mountX,
+          currGroundY + 0.5,
+          this.mountZ,
+          -fwdX * 3,
+          2,
+          -fwdZ * 3,
+          1.1,
+        );
       }
     }
 
-    // Giant Leviathan & High-Power Dreadnought boulder smashing (disables smashed boulder colliders!)
+    // ==================== DESTRUCTIBLE FREIGHT CRATES & BOULDER SMASHING ====================
+    if (Math.abs(this.mountSpeed) > 5.2) {
+      const smashedCrates = this.worldProps.trySmashCrates(this.mountX, this.mountZ, 2.35 * genome.scale);
+      if (smashedCrates.length > 0) {
+        this.audio.playWoodCrash();
+        this.camShake = Math.max(this.camShake, 0.16);
+        let gainedGold = 0;
+        for (const cHit of smashedCrates) {
+          gainedGold += cHit.gold;
+          for (let i = 0; i < 9; i++) {
+            this.particles.emit(
+              'wood',
+              cHit.x,
+              cHit.y,
+              cHit.z,
+              fwdX * 5 + (Math.random() - 0.5) * 9,
+              3 + Math.random() * 5,
+              fwdZ * 5 + (Math.random() - 0.5) * 9,
+              1.1,
+            );
+          }
+          this.particles.emit('dust', cHit.x, cHit.y, cHit.z, 0, 1.6, 0, 1.2);
+        }
+        this.gold += gainedGold;
+        this.boilerPressure = Math.min(94, this.boilerPressure + 8 * smashedCrates.length);
+        this.saveProgress();
+      }
+    }
+
     const canSmashBoulders = stats.power >= 85 && Math.abs(this.mountSpeed) > 6;
     if (canSmashBoulders) {
       const smashed = this.worldProps.trySmashBoulders(this.mountX, this.mountZ, 3.2 * genome.scale);
       if (smashed.length > 0) {
         this.audio.playBoulderSmash();
+        this.camShake = Math.max(this.camShake, 0.32);
       }
       for (const hit of smashed) {
         for (let i = 0; i < 8; i++) {
@@ -2076,7 +2348,8 @@ export class IronHorsesEngine {
       }
     }
 
-    // Solid static world collision for mounted locomotive (barns, fences, grandstands, arches, cacti, boulders!)
+    // Solid static world collision for mounted locomotive
+    const ignoreCrates = Math.abs(this.mountSpeed) > 5.2;
     const staticRes = this.worldProps.collision.resolveLocomotiveAgainstStatic(
       this.mountX,
       this.mountZ,
@@ -2084,7 +2357,7 @@ export class IronHorsesEngine {
       genome.scale,
       canSmashBoulders,
     );
-    if (staticRes.hit) {
+    if (staticRes.hit && !(ignoreCrates && staticRes.hitId?.startsWith('crate-'))) {
       this.mountX = this.clampWorld(staticRes.x);
       this.mountZ = this.clampWorld(staticRes.z);
       const vDotN =
@@ -2094,6 +2367,7 @@ export class IronHorsesEngine {
         this.mountSpeed *= Math.max(0.16, glance * 0.72);
         if (Math.abs(vDotN) > 4.2 && this.bumpSoundCooldown <= 0) {
           this.bumpSoundCooldown = 0.28;
+          this.camShake = Math.max(this.camShake, Math.min(0.35, Math.abs(vDotN) * 0.02));
           this.audio.playMetalBump(Math.min(1, Math.abs(vDotN) / 18));
           const sparkX = this.mountX - staticRes.hitNormalX * 1.4 * genome.scale;
           const sparkZ = this.mountZ - staticRes.hitNormalZ * 1.4 * genome.scale;
@@ -2113,7 +2387,7 @@ export class IronHorsesEngine {
       }
     }
 
-    // Solid Locomotive ↔ Locomotive collision against wild herds (mass-weighted deflection + iron sparks!)
+    // Solid Locomotive ↔ Locomotive collision against wild herds
     const playerMass = genome.scale ** 3 * 12;
     for (const w of this.wildTrains) {
       const wMass = w.genome.scale ** 3 * 12;
@@ -2149,6 +2423,7 @@ export class IronHorsesEngine {
           this.mountSpeed *= 0.58;
           if (this.bumpSoundCooldown <= 0) {
             this.bumpSoundCooldown = 0.3;
+            this.camShake = Math.max(this.camShake, 0.28);
             this.audio.playMetalBump(Math.min(1, Math.abs(closing) / 14));
             for (let i = 0; i < 6; i++) {
               this.particles.emit(
@@ -2167,45 +2442,203 @@ export class IronHorsesEngine {
       }
     }
 
-    this.mountY = getTerrainHeight(this.mountX, this.mountZ);
-    this.alignEntityToTerrain(this.mountVisual.root, this.mountX, this.mountZ, this.mountYaw, 0.72);
+    // ==================== VERTICAL CANYON JUMP & SUSPENSION PHYSICS ====================
+    const groundNow = getTerrainHeight(this.mountX, this.mountZ);
+    const groundDeltaRate = (groundNow - this.prevGroundY) / Math.max(0.008, dt);
+    if (!this.mountAirborne) {
+      if (groundDeltaRate > 3.6 && this.mountSpeed > 13 && !waterNow) {
+        this.mountAirborne = true;
+        this.mountVy = Math.min(13.5, Math.max(5.8, groundDeltaRate * 1.12));
+        this.mountY = groundNow + 0.12;
+        this.audio.playSteamVent(0.32);
+      } else {
+        this.mountY = groundNow;
+        this.mountVy = 0;
+      }
+    } else {
+      this.mountVy -= 23.5 * dt;
+      this.mountY += this.mountVy * dt;
+      if (this.mountY <= groundNow) {
+        const impact = Math.abs(this.mountVy);
+        this.mountY = groundNow;
+        this.mountVy = 0;
+        this.mountAirborne = false;
+        if (impact > 4.5) {
+          this.audio.playMetalBump(Math.min(1, impact / 13));
+          this.camShake = Math.max(this.camShake, Math.min(0.42, impact * 0.032));
+          for (let i = 0; i < 8; i++) {
+            const a = (i / 8) * Math.PI * 2;
+            this.particles.emit(
+              'dust',
+              this.mountX + Math.cos(a) * 1.8,
+              groundNow + 0.35,
+              this.mountZ + Math.sin(a) * 1.8,
+              Math.cos(a) * 5.2,
+              1.4,
+              Math.sin(a) * 5.2,
+              genome.scale * 1.3,
+            );
+          }
+        }
+      }
+    }
+    this.prevGroundY = groundNow;
+
+    const targetPitch = this.mountAirborne
+      ? Math.max(-0.24, Math.min(0.24, -this.mountVy * 0.022))
+      : throttle > 0
+        ? -0.045 * (this.mountBoostTimer > 0 ? 1.8 : 1.0)
+        : throttle < 0
+          ? 0.055
+          : 0;
+    this.mountPitchTilt += (targetPitch - this.mountPitchTilt) * Math.min(1, dt * 8);
+    const targetRoll = this.drifting ? -this.driftAngle * 0.34 : 0;
+    this.mountRollTilt += (targetRoll - this.mountRollTilt) * Math.min(1, dt * 10);
+
+    this.alignEntityToTerrain(
+      this.mountVisual.root,
+      this.mountX,
+      this.mountZ,
+      this.mountYaw + this.driftAngle * 0.42,
+      this.mountAirborne ? 0.15 : 0.72,
+    );
+    this.mountVisual.root.position.y = this.mountY;
     if (this.mountHopTimer > 0) {
       this.mountHopTimer = Math.max(0, this.mountHopTimer - dt);
       this.mountVisual.root.position.y += Math.abs(Math.sin(this.mountHopTimer * Math.PI * 3.5)) * 1.4;
     }
-    this.mountVisual.updateAnimation(dt, this.mountSpeed, this.mountTurnRate);
+    this.mountVisual.updateAnimation(
+      dt,
+      this.mountSpeed,
+      this.mountTurnRate,
+      this.mountPitchTilt,
+      this.mountRollTilt,
+    );
 
+    // ==================== MOUNTED SKILL-SHOT LASSO TUG-OF-WAR ====================
+    let ropeStart: THREE.Vector3 | null = null;
+    let ropeEnd: THREE.Vector3 | null = null;
     const seat = this.mountVisual.getWorldRiderSeat(this.tmpVecA);
     this.playerX = this.mountX;
     this.playerY = seat.y;
     this.playerZ = this.mountZ;
     this.playerYaw = this.mountYaw;
     this.playerCowboy.root.position.set(seat.x, seat.y, seat.z);
-    this.playerCowboy.root.rotation.y = this.mountYaw;
-    this.playerCowboy.update(dt, 0, false, null, null, 0);
 
-    this.audio.updateChug(dt, this.mountSpeed, genome.scale);
-    if (Math.abs(this.mountSpeed) > 1.5) {
-      this.wheelTracks.stamp(this.mountX, this.mountZ, this.mountYaw, genome.scale);
+    if (this.lassoTargetId) {
+      const target = this.wildTrains.find((t) => t.id === this.lassoTargetId);
+      if (!target) {
+        this.lassoTargetId = null;
+      } else {
+        const dx = target.x - this.mountX;
+        const dz = target.z - this.mountZ;
+        const dist = Math.hypot(dx, dz) || 0.001;
+        this.playerCowboy.root.rotation.y = Math.atan2(dx, dz);
+
+        const wranglers = this.countWranglersOn(target);
+        const wranglerRatio = Math.min(1.25, wranglers / target.requiredWranglers);
+        const surgeRes = getLassoSurgeResistance(this.lassoTier);
+        const braking = throttle < -0.1 || this.drifting;
+        const pullingAway = braking || (this.mountSpeed > 3 && (fwdX * dx + fwdZ * dz) / dist < -0.2);
+
+        if (target.rodeoPhase === 'surging') {
+          const surgeRate = (pullingAway ? 0.34 : 0.12) * surgeRes;
+          this.lassoTension = Math.min(1, this.lassoTension + surgeRate * dt);
+        } else {
+          this.lassoTension = Math.max(0.16, this.lassoTension - 0.32 * dt);
+        }
+
+        if (dist > this.lassoRopeLength) {
+          const stretch = dist - this.lassoRopeLength;
+          if (!target.syncedByServer) {
+            const dragForce = braking ? 0.72 : 0.38;
+            target.x = this.clampWorld(target.x - (dx / dist) * stretch * dragForce * 2.4 * dt);
+            target.z = this.clampWorld(target.z - (dz / dist) * stretch * dragForce * 2.4 * dt);
+            target.speed *= Math.max(0.5, 1 - (braking ? 1.8 : 0.6) * dt);
+          }
+          if (dist > this.getEffectiveLassoRange() + 18) {
+            this.showToast('Rope snapped! Stay alongside the wild locomotive!');
+            this.releaseActiveLasso();
+          }
+        }
+
+        if (this.lassoTargetId && this.lassoTension >= 0.995 && !target.isGiant) {
+          this.showToast('SNAP! Ease off braking during glowing-orange Steam Surges!');
+          this.releaseActiveLasso();
+        }
+
+        if (this.lassoTargetId) {
+          const stunnedBonus = target.stunTimer > 0 ? 2.2 : 1.0;
+          const pullMult = target.rodeoPhase === 'cooling' ? (pullingAway ? 2.1 : 1.1) : 0.22;
+          const reelMult = getLassoReelMultiplier(this.lassoTier);
+          const gainRate = target.isGiant
+            ? wranglers >= 6
+              ? 10.5 * wranglerRatio * pullMult
+              : 0.7 * wranglers
+            : 13.5 * pullMult * reelMult * stunnedBonus;
+
+          if (!target.syncedByServer) {
+            target.tameProgress = Math.min(100, target.tameProgress + gainRate * dt);
+            if (pullingAway && target.rodeoPhase === 'cooling' && Math.random() < 0.35) {
+              this.particles.emit(
+                'spark',
+                target.x,
+                target.y + 0.6,
+                target.z,
+                (Math.random() - 0.5) * 4,
+                2,
+                (Math.random() - 0.5) * 4,
+                0.9,
+              );
+            }
+            if (target.tameProgress >= 100) {
+              this.completeTame(target);
+            }
+          }
+          ropeStart = this.tmpVecA.set(seat.x, seat.y + 1.45, seat.z);
+          ropeEnd = target.visual.getWorldLassoAnchor(this.tmpVecB);
+        }
+      }
+    } else {
+      this.playerCowboy.root.rotation.y = this.mountYaw + this.driftAngle * 0.42;
     }
 
-    this.mountSteamTimer += dt * (3.2 + Math.abs(this.mountSpeed) * 0.42);
+    this.playerCowboy.update(dt, 0, this.lassoWinding, ropeStart, ropeEnd, this.lassoTension);
+
+    this.audio.updateChug(dt, this.mountSpeed, genome.scale);
+    if (!this.mountAirborne && Math.abs(this.mountSpeed) > 1.5) {
+      this.wheelTracks.stamp(this.mountX, this.mountZ, this.mountYaw + this.driftAngle * 0.4, genome.scale);
+    }
+
+    this.mountSteamTimer += dt * (3.2 + Math.abs(this.mountSpeed) * 0.44 + (inSweetSpot ? 2.2 : 0));
     if (this.mountSteamTimer >= 1) {
       this.mountSteamTimer -= 1;
       const tip = this.mountVisual.getWorldSmokestackTip(this.tmpVecB);
       this.particles.emit(
-        'steam',
+        inSweetSpot && Math.random() < 0.18 ? 'surge' : 'steam',
         tip.x,
         tip.y,
         tip.z,
         -fwdX * Math.abs(this.mountSpeed) * 0.14 + (Math.random() - 0.5) * 0.6,
-        2.6 + Math.abs(this.mountSpeed) * 0.08,
+        2.7 + Math.abs(this.mountSpeed) * 0.08,
         -fwdZ * Math.abs(this.mountSpeed) * 0.14 + (Math.random() - 0.5) * 0.6,
-        genome.scale * (this.mountBoostTimer > 0 ? 1.4 : 1.0),
+        genome.scale * (this.mountBoostTimer > 0 ? 1.45 : inSweetSpot ? 1.2 : 1.0),
       );
+      if (inSweetSpot && Math.random() < 0.4) {
+        this.particles.emit(
+          'spark',
+          tip.x,
+          tip.y + 0.2,
+          tip.z,
+          -fwdX * 3 + (Math.random() - 0.5) * 2,
+          3.2 + Math.random() * 2,
+          -fwdZ * 3 + (Math.random() - 0.5) * 2,
+          0.75,
+        );
+      }
     }
 
-    if (waterNow && Math.abs(this.mountSpeed) > 2.5) {
+    if (!this.mountAirborne && waterNow && Math.abs(this.mountSpeed) > 2.5) {
       for (let s = -1; s <= 1; s += 2) {
         this.particles.emit(
           'splash',
@@ -2218,16 +2651,16 @@ export class IronHorsesEngine {
           genome.scale * 0.95,
         );
       }
-    } else if (Math.abs(this.mountSpeed) > 10 && Math.random() < 0.45) {
+    } else if (!this.mountAirborne && Math.abs(this.mountSpeed) > 10 && Math.random() < 0.48) {
       this.particles.emit(
         'dust',
         this.mountX - fwdX * 2.4 * genome.scale,
         this.mountY + 0.25,
         this.mountZ - fwdZ * 2.4 * genome.scale,
-        (Math.random() - 0.5) * 1.6,
-        0.9,
-        (Math.random() - 0.5) * 1.6,
-        genome.scale * 0.75,
+        (Math.random() - 0.5) * 1.8,
+        0.95,
+        (Math.random() - 0.5) * 1.8,
+        genome.scale * 0.85,
       );
     }
   }
@@ -2257,47 +2690,88 @@ export class IronHorsesEngine {
       }
 
       t.aiTimer -= dt;
+      if (t.stunTimer > 0) {
+        t.stunTimer = Math.max(0, t.stunTimer - dt);
+        if (t.stunTimer === 0 && t.aiState === 'stunned') {
+          t.aiState = 'hunt';
+        }
+      }
+      if (t.lureTimer > 0) {
+        t.lureTimer = Math.max(0, t.lureTimer - dt);
+      }
+
+      const px = this.mounted ? this.mountX : this.playerX;
+      const pz = this.mounted ? this.mountZ : this.playerZ;
+      const distPlayer = Math.hypot(t.x - px, t.z - pz);
       let desiredSpeed = t.genome.stats.topSpeed * 0.42;
 
-      if (t.aiState === 'roped') {
+      if (t.aiState === 'stunned') {
+        desiredSpeed = 0;
+        t.speed *= Math.max(0, 1 - 4.5 * dt);
+      } else if (t.aiState === 'roped') {
         const wranglers = this.countWranglersOn(t);
         const resistance = t.isGiant ? Math.max(0.12, 1 - (wranglers / t.requiredWranglers) * 0.88) : 0.48;
-        const surgeBoost = t.rodeoPhase === 'surging' ? 1.45 : 0.75;
-        desiredSpeed = t.genome.stats.topSpeed * 0.72 * resistance * surgeBoost;
+        const surgeBoost = t.rodeoPhase === 'surging' ? 1.45 : 0.72;
+        desiredSpeed = t.stunTimer > 0 ? 2.0 : t.genome.stats.topSpeed * 0.68 * resistance * surgeBoost;
         if (t.aiTimer <= 0) {
-          const away = Math.atan2(t.x - this.playerX, t.z - this.playerZ);
-          t.targetYaw = away + (Math.random() - 0.5) * 1.4;
+          const away = Math.atan2(t.x - px, t.z - pz);
+          t.targetYaw = away + (Math.random() - 0.5) * 1.3;
           t.aiTimer = 0.85 + Math.random() * 0.9;
         }
       } else if (t.aiState === 'climb') {
-        desiredSpeed = t.genome.stats.topSpeed * 0.48;
-        if (t.aiTimer <= 0) {
-          const toCenter = Math.atan2(LANDMARKS.cliffMesa.x - t.x, LANDMARKS.cliffMesa.z - t.z);
-          const dist = Math.hypot(LANDMARKS.cliffMesa.x - t.x, LANDMARKS.cliffMesa.z - t.z);
-          t.targetYaw = dist > 48 ? toCenter : t.yaw + (Math.random() - 0.5) * 1.8;
-          t.aiTimer = 2.0 + Math.random() * 2.5;
+        if (t.lureTimer > 0) {
+          // Curious Echo Mesa Cog Climber lured toward the player's Brass Bell!
+          t.targetYaw = Math.atan2(px - t.x, pz - t.z);
+          desiredSpeed = t.genome.stats.topSpeed * 0.58;
+        } else {
+          desiredSpeed = t.genome.stats.topSpeed * 0.46;
+          if (t.aiTimer <= 0) {
+            const toCenter = Math.atan2(LANDMARKS.cliffMesa.x - t.x, LANDMARKS.cliffMesa.z - t.z);
+            const dist = Math.hypot(LANDMARKS.cliffMesa.x - t.x, LANDMARKS.cliffMesa.z - t.z);
+            t.targetYaw = dist > 44 ? toCenter : t.yaw + (Math.random() - 0.5) * 1.8;
+            t.aiTimer = 2.0 + Math.random() * 2.5;
+          }
+        }
+      } else if (t.aiState === 'charge') {
+        // Painted Gorge Apex Streamliner bull-charge! Bait it into a canyon cliff, arch pillar, or boulder to STUN!
+        desiredSpeed = t.genome.stats.topSpeed * 1.08;
+        t.chargeTimer -= dt;
+        if (t.chargeTimer <= 0) {
+          t.aiState = 'hunt';
+          t.aiTimer = 2.6;
         }
       } else if (t.aiState === 'hunt') {
-        const prey = this.findNearestSlowPrey(t.x, t.z);
-        if (prey) {
-          const dx = prey.x - t.x;
-          const dz = prey.z - t.z;
-          const dist = Math.hypot(dx, dz);
-          t.targetYaw = Math.atan2(dx, dz);
-          desiredSpeed = dist < 10 ? prey.speed * 1.05 : t.genome.stats.topSpeed * 0.62;
-          if (dist < 22 && prey.aiState === 'graze') {
-            prey.aiState = 'flee';
-            prey.targetYaw = Math.atan2(prey.x - t.x, prey.z - t.z) + (Math.random() - 0.5) * 0.4;
-            prey.aiTimer = 3.0;
+        // Aggressive Painted Gorge Streamliner locks onto player within 62m and telegraphs a charge!
+        if (distPlayer < 62 && distPlayer > 14 && t.aiTimer <= 0) {
+          t.aiState = 'charge';
+          t.chargeTimer = 2.6;
+          t.targetYaw = Math.atan2(px - t.x, pz - t.z);
+          this.audio.playWhistle(t.genome.whistlePitch * 1.22, 0.55);
+          this.showToast(
+            `${t.genome.name} is CHARGING! Powerslide [SHIFT] & bait it into rock or cliff to STUN!`,
+          );
+        } else {
+          const prey = this.findNearestSlowPrey(t.x, t.z);
+          if (prey) {
+            const dx = prey.x - t.x;
+            const dz = prey.z - t.z;
+            const dist = Math.hypot(dx, dz);
+            t.targetYaw = Math.atan2(dx, dz);
+            desiredSpeed = dist < 10 ? prey.speed * 1.05 : t.genome.stats.topSpeed * 0.62;
+            if (dist < 22 && prey.aiState === 'graze') {
+              prey.aiState = 'flee';
+              prey.targetYaw = Math.atan2(prey.x - t.x, prey.z - t.z) + (Math.random() - 0.5) * 0.4;
+              prey.aiTimer = 3.0;
+            }
+          } else if (t.aiTimer <= 0) {
+            const toHome = Math.atan2(t.homeX - t.x, t.homeZ - t.z);
+            t.targetYaw =
+              Math.hypot(t.homeX - t.x, t.homeZ - t.z) > 58 ? toHome : t.yaw + (Math.random() - 0.5) * 1.4;
+            t.aiTimer = 2.2 + Math.random() * 2.0;
           }
-        } else if (t.aiTimer <= 0) {
-          const toHome = Math.atan2(t.homeX - t.x, t.homeZ - t.z);
-          t.targetYaw =
-            Math.hypot(t.homeX - t.x, t.homeZ - t.z) > 65 ? toHome : t.yaw + (Math.random() - 0.5) * 1.4;
-          t.aiTimer = 2.2 + Math.random() * 2.0;
         }
       } else if (t.aiState === 'flee') {
-        desiredSpeed = t.genome.stats.topSpeed * 0.68;
+        desiredSpeed = t.genome.stats.topSpeed * 0.66;
         if (t.aiTimer <= 0) {
           t.aiState = 'graze';
           t.aiTimer = 2.5;
@@ -2307,21 +2781,20 @@ export class IronHorsesEngine {
         if (t.aiTimer <= 0) {
           const distHome = Math.hypot(t.homeX - t.x, t.homeZ - t.z);
           t.targetYaw =
-            distHome > 46 ? Math.atan2(t.homeX - t.x, t.homeZ - t.z) : t.yaw + (Math.random() - 0.5) * 1.1;
+            distHome > 42 ? Math.atan2(t.homeX - t.x, t.homeZ - t.z) : t.yaw + (Math.random() - 0.5) * 1.1;
           t.aiTimer = 3.0 + Math.random() * 3.0;
         }
       } else {
-        // Expressive herd personality: cautious wild classics notice a sprinting cowboy and trot aside!
-        const distPlayer = Math.hypot(t.x - this.playerX, t.z - this.playerZ);
-        if (!this.mounted && distPlayer < 13 && this.playerSpeed > 12) {
-          t.targetYaw = Math.atan2(t.x - this.playerX, t.z - this.playerZ);
-          desiredSpeed = 10.5;
+        // Expressive wild Prairie 4-4-0 herd: stampedes dynamically down the valley when approached fast!
+        if (distPlayer < 24 && (this.mounted ? Math.abs(this.mountSpeed) > 10 : this.playerSpeed > 11)) {
+          t.targetYaw = Math.atan2(t.x - px, t.z - pz) + (Math.random() - 0.5) * 0.35;
+          desiredSpeed = Math.min(20.5, t.genome.stats.topSpeed * 0.72);
         } else {
-          desiredSpeed = 7.4;
+          desiredSpeed = 6.8;
           if (t.aiTimer <= 0) {
             const distHome = Math.hypot(t.homeX - t.x, t.homeZ - t.z);
             t.targetYaw =
-              distHome > 54 ? Math.atan2(t.homeX - t.x, t.homeZ - t.z) : t.yaw + (Math.random() - 0.5) * 1.25;
+              distHome > 48 ? Math.atan2(t.homeX - t.x, t.homeZ - t.z) : t.yaw + (Math.random() - 0.5) * 1.25;
             t.aiTimer = 2.4 + Math.random() * 3.2;
           }
         }
@@ -2330,7 +2803,7 @@ export class IronHorsesEngine {
       let diff = t.targetYaw - t.yaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      const maxTurn = t.genome.stats.handling * 0.72 * dt;
+      const maxTurn = t.genome.stats.handling * (t.aiState === 'charge' ? 0.36 : 0.72) * dt;
       const stepYaw = Math.max(-maxTurn, Math.min(maxTurn, diff));
       t.yaw += stepYaw;
       t.turnRate = stepYaw / dt;
@@ -2343,6 +2816,14 @@ export class IronHorsesEngine {
       if (t.genome.stats.cliffGrip >= 60 || nextSlope < 28 || getTerrainHeight(nx, nz) <= t.y) {
         t.x = nx;
         t.z = nz;
+      } else if (t.aiState === 'charge') {
+        // Charging Streamliner slammed into a red-rock cliff face -> STUNNED!
+        t.aiState = 'stunned';
+        t.stunTimer = 6.8;
+        t.speed = 0;
+        this.audio.playMetalBump(0.95);
+        this.audio.playSteamVent(0.7);
+        this.showToast(`STUNNED! ${t.genome.name} crashed into the canyon cliff — ROPE IT NOW [SPACE]!`);
       } else {
         t.targetYaw = t.yaw + Math.PI * 0.65;
         t.aiTimer = 1.5;
@@ -2359,8 +2840,18 @@ export class IronHorsesEngine {
       if (wildStatic.hit) {
         t.x = this.clampWorld(wildStatic.x);
         t.z = this.clampWorld(wildStatic.z);
-        t.targetYaw = Math.atan2(wildStatic.hitNormalX, wildStatic.hitNormalZ) + (Math.random() - 0.5) * 0.65;
-        t.aiTimer = Math.max(t.aiTimer, 1.2);
+        if (t.aiState === 'charge') {
+          t.aiState = 'stunned';
+          t.stunTimer = 6.8;
+          t.speed = 0;
+          this.audio.playMetalBump(0.95);
+          this.audio.playSteamVent(0.7);
+          this.showToast(`STUNNED! ${t.genome.name} slammed into cover — ROPE IT NOW [SPACE]!`);
+        } else {
+          t.targetYaw =
+            Math.atan2(wildStatic.hitNormalX, wildStatic.hitNormalZ) + (Math.random() - 0.5) * 0.65;
+          t.aiTimer = Math.max(t.aiTimer, 1.2);
+        }
       }
 
       t.y = getTerrainHeight(t.x, t.z);
@@ -2611,10 +3102,10 @@ export class IronHorsesEngine {
   }
 
   private updateLassoVisuals(dt: number): void {
-    const range = getLassoRange(this.lassoTier);
+    const range = this.getEffectiveLassoRange();
     const highlighted =
       (this.lassoTargetId && this.wildTrains.find((w) => w.id === this.lassoTargetId)) ||
-      (!this.mounted ? this.findNearestWildTrain(range) : null);
+      this.findNearestWildTrain(range);
 
     if (highlighted) {
       this.lassoTargetRing.visible = true;
@@ -2623,13 +3114,29 @@ export class IronHorsesEngine {
       this.lassoTargetRing.position.set(highlighted.x, highlighted.y + 0.22, highlighted.z);
       this.lassoTargetRing.rotation.z += dt * 1.4;
       const mat = this.lassoTargetRing.material as THREE.MeshBasicMaterial;
-      if (this.lassoTargetId === highlighted.id) {
-        mat.color.set(highlighted.rodeoPhase === 'surging' ? '#ff3c24' : '#44e08a');
+      if (highlighted.stunTimer > 0) {
+        mat.color.set('#59e3d8');
+      } else if (this.lassoTargetId === highlighted.id) {
+        mat.color.set(highlighted.rodeoPhase === 'surging' ? '#ff4d2e' : '#58d68d');
       } else {
-        mat.color.set('#ffd63b');
+        mat.color.set('#f2c155');
+      }
+
+      // Shrinking golden skill-shot timing ring while holding Space/Click!
+      if (this.lassoWinding && !this.lassoTargetId) {
+        this.lassoAimRing.visible = true;
+        const shrink = 2.6 - this.lassoWindCharge * 1.65; // hits 1.41 right at sweet spot 0.72!
+        this.lassoAimRing.scale.setScalar(rScale * shrink);
+        this.lassoAimRing.position.set(highlighted.x, highlighted.y + 0.28, highlighted.z);
+        const aimMat = this.lassoAimRing.material as THREE.MeshBasicMaterial;
+        const inSweet = Math.abs(this.lassoWindCharge - 0.72) <= 0.19;
+        aimMat.color.set(inSweet ? '#72f0a8' : '#fff0b8');
+      } else {
+        this.lassoAimRing.visible = false;
       }
     } else {
       this.lassoTargetRing.visible = false;
+      this.lassoAimRing.visible = false;
     }
   }
 
@@ -2688,7 +3195,21 @@ export class IronHorsesEngine {
 
     this.camPos.lerp(desiredPos, Math.min(1, dt * 6.5));
     this.camLook.lerp(desiredLook, Math.min(1, dt * 9.0));
+
+    // Tactile speed FOV breathing & impact shake!
+    const speedNorm = this.mounted ? Math.min(1, Math.abs(this.mountSpeed) / 30) : 0;
+    const targetFov = 50 + speedNorm * 6.5 + (this.mountBoostTimer > 0 ? 3.5 : 0);
+    if (Math.abs(targetFov - this.currentFov) > 0.05) {
+      this.currentFov += (targetFov - this.currentFov) * Math.min(1, dt * 5.5);
+      this.camera.fov = this.currentFov;
+      this.camera.updateProjectionMatrix();
+    }
+
     this.camera.position.copy(this.camPos);
+    if (this.camShake > 0.005) {
+      this.camera.position.x += (Math.random() - 0.5) * this.camShake * 1.1;
+      this.camera.position.y += (Math.random() - 0.5) * this.camShake * 0.85;
+    }
     this.camera.lookAt(this.camLook);
 
     // Keep shadow map frustum centered around active gameplay across the 1.5km frontier!
@@ -2720,10 +3241,12 @@ export class IronHorsesEngine {
   }
 
   private findNearestWildTrain(maxDist: number): WildTrainEntity | null {
+    const px = this.mounted ? this.mountX : this.playerX;
+    const pz = this.mounted ? this.mountZ : this.playerZ;
     let best: WildTrainEntity | null = null;
     let bestD = maxDist;
     for (const t of this.wildTrains) {
-      const d = Math.hypot(t.x - this.playerX, t.z - this.playerZ) - t.genome.scale * 2.2;
+      const d = Math.hypot(t.x - px, t.z - pz) - t.genome.scale * 2.2;
       if (d < bestD) {
         bestD = d;
         best = t;
@@ -2768,14 +3291,62 @@ export class IronHorsesEngine {
     const slope = getTerrainSlopeDeg(px, pz);
     const waterNow = isInWater(px, pz);
 
-    const nearestWild = this.findNearestWildTrain(42);
+    const nearestWild = this.findNearestWildTrain(44);
     const ropedTrain = this.lassoTargetId
       ? (this.wildTrains.find((w) => w.id === this.lassoTargetId) ?? null)
       : null;
     const nearbyGiant =
       (ropedTrain?.isGiant ? ropedTrain : null) ||
-      this.wildTrains.find((w) => w.isGiant && Math.hypot(w.x - px, w.z - pz) < 110) ||
+      this.wildTrains.find((w) => w.isGiant && Math.hypot(w.x - px, w.z - pz) < 96) ||
       null;
+
+    // Horizon Compass Heading & Landmark/Hunt Directional Pips!
+    const camFwd = this.camera.getWorldDirection(this.tmpVecA);
+    // 0° = North (-Z), 90° = East (+X), 180° = South (+Z), 270° = West (-X)
+    const camHeadingRad = Math.atan2(camFwd.x, -camFwd.z);
+    const headingDeg = (((camHeadingRad * (180 / Math.PI)) % 360) + 360) % 360;
+
+    const makePip = (
+      id: string,
+      label: string,
+      kind: CompassPip['kind'],
+      tx: number,
+      tz: number,
+    ): CompassPip => {
+      const targetAngle = Math.atan2(tx - px, -(tz - pz));
+      let rel = ((targetAngle - camHeadingRad) * (180 / Math.PI)) % 360;
+      if (rel > 180) rel -= 360;
+      if (rel < -180) rel += 360;
+      return { id, label, kind, bearingDeg: Math.round(rel), dist: Math.round(Math.hypot(tx - px, tz - pz)) };
+    };
+
+    const compassPips: CompassPip[] = [
+      makePip('ranch', 'RANCH', 'ranch', LANDMARKS.ranchCorral.x, LANDMARKS.ranchCorral.z),
+      makePip('river', 'FORD', 'river', LANDMARKS.riverFord.x, LANDMARKS.riverFord.z),
+      makePip('gorge', 'GORGE', 'gorge', LANDMARKS.predatorFlats.x, LANDMARKS.predatorFlats.z),
+      makePip('mesa', 'ECHO MESA', 'mesa', LANDMARKS.cliffMesa.x, LANDMARKS.cliffMesa.z),
+      makePip('fair', 'FAIR', 'fair', FAIR_OVAL.cx, FAIR_OVAL.cz),
+    ];
+    const huntTarget = ropedTrain ?? nearestWild ?? nearbyGiant;
+    if (huntTarget) {
+      compassPips.push(makePip('hunt', huntTarget.genome.name, 'hunt', huntTarget.x, huntTarget.z));
+    }
+
+    const focusWild = ropedTrain ?? nearestWild;
+    let targetHint: string | null = null;
+    if (focusWild) {
+      if (focusWild.stunTimer > 0) {
+        targetHint = 'STUNNED — ROPE & BRAKE [S] NOW FOR 2.2x BREAK SPEED!';
+      } else if (focusWild.genome.breed === 'streamliner') {
+        targetHint = 'APEX PREDATOR — Bait its charge into a canyon wall or boulder to STUN!';
+      } else if (focusWild.genome.breed === 'climber') {
+        targetHint = 'MESA CLIMBER — Ring Brass Bell [H] to lure it off Echo Mesa!';
+      } else if (focusWild.isGiant) {
+        targetHint = 'GIANT LEVIATHAN — Press [P] to rally a 12-Wrangler Posse!';
+      } else {
+        targetHint = 'HOLD [SPACE / CLICK] & RELEASE ON THE GOLDEN RING TO ROPE AT SPEED!';
+      }
+    }
 
     const counts = { classic: 0, climber: 0, streamliner: 0, giant: 0 };
     for (const w of this.wildTrains) {
@@ -2794,6 +3365,11 @@ export class IronHorsesEngine {
       refillingWater: this.mounted && waterNow && this.boilerWater < 99.5,
       boilerCoal: Math.round(this.boilerCoal),
       boilerWater: Math.round(this.boilerWater),
+      boilerPressure: Math.round(this.boilerPressure),
+      inSweetSpot: this.boilerPressure >= 68 && this.boilerPressure <= 95,
+      drifting: this.drifting,
+      driftCharge: this.driftCharge,
+      airborne: this.mountAirborne,
       lowFuel: this.boilerCoal < 15 || this.boilerWater < 15,
       lassoTier: this.lassoTier,
       boilerTier: this.boilerTier,
@@ -2812,17 +3388,25 @@ export class IronHorsesEngine {
             id: nearestWild.id,
             name: nearestWild.genome.name,
             species: nearestWild.genome.speciesTitle,
+            breed: nearestWild.genome.breed,
             isGiant: nearestWild.isGiant,
+            stunned: nearestWild.stunTimer > 0,
             dist: Math.round(Math.hypot(nearestWild.x - px, nearestWild.z - pz)),
           }
         : null,
       lasso: {
         active: ropedTrain !== null,
         windingUp: this.lassoWinding,
+        windCharge: this.lassoWindCharge,
+        inSweetSpot: Math.abs(this.lassoWindCharge - 0.72) <= 0.19,
+        canLassoMounted:
+          this.mounted && !ropedTrain && this.findNearestWildTrain(this.getEffectiveLassoRange()) !== null,
         targetId: ropedTrain?.id ?? null,
         targetName: ropedTrain?.genome.name ?? null,
         targetSpecies: ropedTrain?.genome.speciesTitle ?? null,
         targetIsGiant: ropedTrain?.isGiant ?? false,
+        targetStunned: (ropedTrain?.stunTimer ?? 0) > 0,
+        targetHint,
         tameProgress: Math.round(ropedTrain?.tameProgress ?? 0),
         tension: this.lassoTension,
         phase: ropedTrain?.rodeoPhase ?? 'cooling',
@@ -2842,6 +3426,8 @@ export class IronHorsesEngine {
       musicEnabled: this.audio.isMusicEnabled(),
       qualityTier: this.quality.tier,
       coords: { x: Math.round(px), z: Math.round(pz) },
+      headingDeg: Math.round(headingDeg),
+      compassPips,
       wildCounts: counts,
       coalVeinsAvailable: this.worldProps.getAvailableCoalVeins().length,
     };
@@ -2880,7 +3466,11 @@ export class IronHorsesEngine {
             getStudioModelClone('ranch_barn') &&
             getStudioModelClone('water_tower') &&
             getStudioModelClone('saguaro_cactus') &&
-            getStudioModelClone('sandstone_arch'),
+            getStudioModelClone('sandstone_arch') &&
+            getStudioModelClone('mesa_boulder') &&
+            getStudioModelClone('desert_bush') &&
+            getStudioModelClone('wood_crate') &&
+            getStudioModelClone('signpost'),
         ),
       setCameraZoom: (zoom: number) => {
         this.cameraZoom = Math.max(0.28, Math.min(2.1, zoom));

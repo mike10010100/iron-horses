@@ -556,6 +556,67 @@ export class SteamAudioEngine {
     }
   }
 
+  /** Satisfying splintering timber crunch when plowing through frontier freight crates */
+  playWoodCrash(): void {
+    if (this.muted) return;
+    this.unlock();
+    if (!this.ctx || !this.noiseBuffer || !this.dryBus || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(920, now);
+    bp.frequency.exponentialRampToValueAtTime(280, now + 0.19);
+    bp.Q.value = 1.1;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.16, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.dryBus);
+    src.start(now);
+    src.stop(now + 0.23);
+
+    const crack = this.ctx.createOscillator();
+    crack.type = 'triangle';
+    crack.frequency.setValueAtTime(220, now);
+    crack.frequency.exponentialRampToValueAtTime(64, now + 0.09);
+    const cg = this.ctx.createGain();
+    cg.gain.setValueAtTime(0.11, now);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    crack.connect(cg);
+    cg.connect(this.dryBus);
+    crack.start(now);
+    crack.stop(now + 0.11);
+  }
+
+  /** Pressurized steam blowoff / drift-vent hiss */
+  playSteamVent(duration = 0.42): void {
+    if (this.muted) return;
+    this.unlock();
+    if (!this.ctx || !this.noiseBuffer || !this.dryBus || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.setValueAtTime(2800, now);
+    hp.frequency.exponentialRampToValueAtTime(1250, now + duration);
+    hp.Q.value = 0.85;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.09, now + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    src.connect(hp);
+    hp.connect(g);
+    g.connect(this.dryBus);
+    src.start(now);
+    src.stop(now + duration + 0.02);
+  }
+
   /** Triumphant Western brass fanfare on tame, hybrid birth, upgrade, or race finish */
   playSuccessFanfare(): void {
     if (this.muted) return;

@@ -25,9 +25,9 @@ function createGrassBladeGeometry(): THREE.BufferGeometry {
   const indices: number[] = [];
 
   const blades: { yaw: number; ox: number; oz: number; hScale: number; lean: number; width: number }[] = [
-    { yaw: 0.0, ox: 0.0, oz: 0.0, hScale: 1.05, lean: 0.16, width: 0.088 },
-    { yaw: 2.15, ox: 0.16, oz: -0.09, hScale: 0.88, lean: 0.22, width: 0.078 },
-    { yaw: 4.3, ox: -0.15, oz: 0.11, hScale: 0.78, lean: 0.24, width: 0.072 },
+    { yaw: 0.0, ox: 0.0, oz: 0.0, hScale: 0.96, lean: 0.24, width: 0.095 },
+    { yaw: 2.1, ox: 0.18, oz: -0.1, hScale: 0.82, lean: 0.27, width: 0.086 },
+    { yaw: 4.2, ox: -0.16, oz: 0.13, hScale: 0.72, lean: 0.29, width: 0.078 },
   ];
 
   const tSteps = [0, 0.33, 0.68, 1.0];
@@ -164,6 +164,7 @@ export function createWindGrassField(
       varying float vT;
       varying float vShade;
       varying float vGust;
+      varying float vSage;
       varying float vFogDepth;
 
       float decodeHeight(vec4 texel) {
@@ -171,14 +172,21 @@ export function createWindGrassField(
         return uMinY + h16 * uRangeY;
       }
 
+      // Smooth organic drift clustering so grass grows in painterly BotW prairie waves (never uniform grid noise!)
+      float clumpNoise(vec2 p) {
+        float a = sin(p.x * 0.085 + sin(p.y * 0.055) * 1.4) * cos(p.y * 0.075 - cos(p.x * 0.048) * 1.2);
+        float b = sin(p.x * 0.19 - p.y * 0.14) * 0.5;
+        return clamp((a * 0.65 + b * 0.35) * 0.5 + 0.55, 0.0, 1.0);
+      }
+
       void main() {
         // Seamless toroidal wrap around uFocus in world space — ZERO CPU loops, ZERO stutter!
         vec2 rel = mod(aBaseXZ - (uFocus - uHalfSpan), uSpan) - uHalfSpan;
         vec2 worldXZ = uFocus + rel;
 
-        // Circular distance fade so grass dissolves softly into prairie far away
+        // Circular distance fade so grass dissolves invisibly into the golden meadow far away
         float distFocus = length(rel);
-        float edgeFade = 1.0 - smoothstep(uHalfSpan * 0.48, uHalfSpan * 0.96, distFocus);
+        float edgeFade = 1.0 - smoothstep(uHalfSpan * 0.36, uHalfSpan * 0.94, distFocus);
 
         // World bounds check + manual 4-tap bilinear decode of 16-bit heightmap & biome mask
         vec2 uv = (worldXZ + uWorldHalf) / (uWorldHalf * 2.0);
@@ -201,10 +209,12 @@ export function createWindGrassField(
         vec4 t01 = texture2D(uHeightMap, uv01);
         vec4 t11 = texture2D(uHeightMap, uv11);
 
-        // Smooth grass eligibility mask (0 on river, fair oval, ranch dirt, steep cliffs)
+        // Smooth grass eligibility mask (0 on trails, river, fair oval, ranch dirt, steep cliffs) + natural drift clumping!
         float mask = mix(mix(t00.b, t10.b, frac.x), mix(t01.b, t11.b, frac.x), frac.y);
-        float scaleH = aParams.x * smoothstep(0.35, 0.95, mask) * edgeFade;
-        if (scaleH <= 0.015) {
+        float sageMix = mix(mix(t00.a, t10.a, frac.x), mix(t01.a, t11.a, frac.x), frac.y);
+        float clump = smoothstep(0.24, 0.82, clumpNoise(worldXZ));
+        float scaleH = aParams.x * (0.45 + clump * 0.92) * smoothstep(0.25, 0.92, mask) * edgeFade;
+        if (scaleH <= 0.04 || clump < 0.08) {
           gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           return;
         }
@@ -218,7 +228,7 @@ export function createWindGrassField(
         float s = sin(aParams.y);
         vec3 local = position;
         local.y *= scaleH;
-        local.x *= (0.85 + scaleH * 0.25);
+        local.x *= (0.92 + scaleH * 0.22);
 
         vec3 rotated = vec3(
           local.x * c - local.z * s,
@@ -226,13 +236,13 @@ export function createWindGrassField(
           local.x * s + local.z * c
         );
 
-        // Rolling golden-hour prairie wind waves!
-        float windPhase = worldXZ.x * 0.072 + worldXZ.y * 0.044 - uTime * 2.1;
+        // Rolling golden-hour prairie wind waves (BotW sweeping meadow swells!)
+        float windPhase = worldXZ.x * 0.064 + worldXZ.y * 0.042 - uTime * 2.25;
         float gust = sin(windPhase) * 0.5 + 0.5;
-        float sway = (sin(windPhase * 1.45 + aParams.y) * 0.24 + gust * 0.34) * aBladeT * aBladeT;
-        rotated.x += sway * 0.85;
-        rotated.z += sway * 0.45;
-        rotated.y -= abs(sway) * 0.22;
+        float sway = (sin(windPhase * 1.45 + aParams.y) * 0.28 + gust * 0.42) * aBladeT * aBladeT;
+        rotated.x += sway * 0.92;
+        rotated.z += sway * 0.48;
+        rotated.y -= abs(sway) * 0.24;
 
         // Real-time locomotive & cowboy grass flattening!
         vec2 toBlade = worldXZ - uTrampler.xz;
@@ -242,8 +252,8 @@ export function createWindGrassField(
           float push = 1.0 - dTrample / trampleR;
           push = push * push * aBladeT;
           vec2 pushDir = toBlade / dTrample;
-          rotated.xz += pushDir * push * 1.15;
-          rotated.y *= (1.0 - push * 0.78);
+          rotated.xz += pushDir * push * 1.25;
+          rotated.y *= (1.0 - push * 0.8);
         }
 
         vec3 worldPos = vec3(worldXZ.x, wy, worldXZ.y) + rotated;
@@ -252,6 +262,7 @@ export function createWindGrassField(
         vT = aBladeT;
         vShade = aParams.z;
         vGust = gust;
+        vSage = sageMix;
 
         gl_Position = projectionMatrix * mvPos;
       }
@@ -263,16 +274,27 @@ export function createWindGrassField(
       varying float vT;
       varying float vShade;
       varying float vGust;
+      varying float vSage;
       varying float vFogDepth;
 
       void main() {
-        vec3 rootCol = mix(vec3(0.055, 0.072, 0.018), vec3(0.085, 0.088, 0.022), vShade);
-        vec3 midCol  = mix(vec3(0.185, 0.215, 0.048), vec3(0.285, 0.235, 0.056), vShade);
-        vec3 tipCol  = mix(vec3(0.470, 0.415, 0.098), vec3(0.620, 0.455, 0.118), vShade);
+        // Exact 1:1 linear-space BotW root-color match to PBR sunlit golden-ochre & warm-sage terrain!
+        vec3 ochreRoot = vec3(0.24, 0.145, 0.036);
+        vec3 sageRoot  = vec3(0.145, 0.165, 0.038);
+        vec3 rootCol = mix(ochreRoot, sageRoot, vSage * 0.62);
 
-        vec3 col = mix(rootCol, midCol, smoothstep(0.0, 0.52, vT));
+        vec3 ochreMid = mix(vec3(0.34, 0.215, 0.052), vec3(0.40, 0.255, 0.064), vShade);
+        vec3 sageMid  = mix(vec3(0.21, 0.245, 0.056), vec3(0.28, 0.275, 0.068), vShade);
+        vec3 midCol = mix(ochreMid, sageMid, vSage * 0.56);
+
+        vec3 ochreTip = mix(vec3(0.49, 0.33, 0.088), vec3(0.58, 0.40, 0.112), vShade);
+        vec3 sageTip  = mix(vec3(0.34, 0.36, 0.092), vec3(0.45, 0.39, 0.105), vShade);
+        vec3 tipCol = mix(ochreTip, sageTip, vSage * 0.48);
+
+        vec3 col = mix(rootCol, midCol, smoothstep(0.0, 0.50, vT));
         col = mix(col, tipCol, smoothstep(0.45, 1.0, vT));
-        col += vec3(0.12, 0.088, 0.022) * vGust * vT * vT;
+        // Gentle golden-hour wind wave sheen rippling across sunlit blade tips!
+        col += vec3(0.08, 0.055, 0.015) * vGust * vT * vT;
 
         float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
         col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));

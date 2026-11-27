@@ -6,6 +6,7 @@ import {
   getRiverCenterX,
   getTerrainHeight,
   getTerrainSlopeDeg,
+  getTrailFactor,
   isInWater,
   LANDMARKS,
   WATER_LEVEL,
@@ -23,23 +24,29 @@ describe('frontier terrain heightmap and biomes', () => {
     }
   });
 
-  it('builds tall terraced Monument Valley red-rock mesas across a 1.5km frontier', () => {
-    const summitH = getTerrainHeight(70, -365);
+  it('builds tall terraced Monument Valley Echo Mesa with steep climbable cliffs', () => {
+    const mx = LANDMARKS.cliffMesa.x;
+    const mz = LANDMARKS.cliffMesa.z;
+    const summitH = getTerrainHeight(mx, mz);
     expect(summitH).toBeGreaterThan(40);
-    expect(getBiomeAt(70, -365)).toBe('mesa');
+    expect(getBiomeAt(mx, mz)).toBe('mesa');
 
-    // Scan south cliff face of North Mesa from z=-220 to z=-350 to verify steep climbable terraces exist
+    // Scan south cliff face of Echo Mesa to verify steep climbable terraces exist
     let maxSlope = 0;
-    for (let z = -220; z >= -350; z -= 3) {
-      maxSlope = Math.max(maxSlope, getTerrainSlopeDeg(70, z));
+    for (let z = mz + 85; z >= mz + 10; z -= 3) {
+      maxSlope = Math.max(maxSlope, getTerrainSlopeDeg(mx, z));
     }
     expect(maxSlope).toBeGreaterThan(32);
   });
 
-  it('flattens the Ranch Corral and County Fairgrounds oval smoothly', () => {
+  it('flattens the Ranch Corral, County Fairgrounds oval, and carves dusty trails between landmarks', () => {
     const ranchSlope = getTerrainSlopeDeg(LANDMARKS.ranchCorral.x, LANDMARKS.ranchCorral.z);
     expect(ranchSlope).toBeLessThan(6);
     expect(getBiomeAt(LANDMARKS.ranchCorral.x, LANDMARKS.ranchCorral.z)).toBe('ranch');
+
+    // Verify worn frontier road runs through Spawn & River Ford approach
+    expect(getTrailFactor(LANDMARKS.spawn.x, LANDMARKS.spawn.z)).toBeGreaterThan(0.8);
+    expect(getTrailFactor(LANDMARKS.riverFord.x, LANDMARKS.riverFord.z)).toBeGreaterThan(0.8);
 
     // Check 12 points around the fair oval centerline
     for (let i = 0; i < 12; i++) {

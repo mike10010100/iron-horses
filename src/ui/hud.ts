@@ -1,17 +1,42 @@
 import type { LocomotiveGenome } from '../../shared/types';
 import { BOILER_TIERS, LASSO_TIERS } from '../../shared/upgrades';
-import type { HudSnapshot, IronHorsesEngine } from '../game/engine';
+import type { CompassPip, HudSnapshot, IronHorsesEngine } from '../game/engine';
 
-type ModalTab = 'stable' | 'breed' | 'upgrades' | 'multiplayer' | null;
+type ModalTab = 'stable' | 'breed' | 'upgrades' | 'map' | 'multiplayer' | null;
 
 const BIOME_LABELS: Record<string, string> = {
-  prairie: 'Sunlit Prairie',
-  river: 'Red-Rock River',
-  mesa: 'Mesa Cliffs',
-  savanna: 'Predator Savanna',
-  fairgrounds: 'County Fair',
+  prairie: 'Redrock Meadow',
+  river: 'Sunlit River Ford',
+  mesa: 'Echo Mesa Cliffs',
+  savanna: 'Painted Gorge',
+  fairgrounds: 'Redrock Fairgrounds',
   ranch: 'Iron Horse Ranch',
 };
+
+const CARDINALS: { label: string; deg: number; major: boolean }[] = [
+  { label: 'N', deg: 0, major: true },
+  { label: 'NE', deg: 45, major: false },
+  { label: 'E', deg: 90, major: true },
+  { label: 'SE', deg: 135, major: false },
+  { label: 'S', deg: 180, major: true },
+  { label: 'SW', deg: 225, major: false },
+  { label: 'W', deg: 270, major: true },
+  { label: 'NW', deg: 315, major: false },
+];
+
+// Clean inline SVG frontier icons (zero emojis!)
+const ICON_BOOK =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>';
+const ICON_MAP =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>';
+const ICON_CAM =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>';
+const ICON_SOUND_ON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+const ICON_SOUND_OFF =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
+const ICON_SPARK =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15 9 22 12 15 15 12 22 9 15 2 12 9 9 12 2"/></svg>';
 
 export class FrontierHud {
   private root: HTMLElement;
@@ -24,57 +49,62 @@ export class FrontierHud {
   private lastSnap: HudSnapshot | null = null;
   private lastModalKey = '';
 
-  private elBiome!: HTMLElement;
   private elGold!: HTMLElement;
   private elTrophies!: HTMLElement;
   private elMountLabel!: HTMLElement;
-  private elSpeed!: HTMLElement;
-  private elCoalBadge!: HTMLElement;
-  private elWaterBadge!: HTMLElement;
-  private elClimbBadge!: HTMLElement;
+  private elCompassTrack!: HTMLElement;
+  private elCompassRegion!: HTMLElement;
 
   private elNetDot!: HTMLElement;
   private elNetText!: HTMLElement;
   private elStableCount!: HTMLElement;
-  private elCamBtn!: HTMLElement;
+  private elCamLabel!: HTMLElement;
+  private elQualityLabel!: HTMLElement;
   private elMuteBtn!: HTMLElement;
 
   private elBanner!: HTMLElement;
   private elBannerTitle!: HTMLElement;
   private elBannerSub!: HTMLElement;
+  private elToast!: HTMLElement;
 
   private elRaceCard!: HTMLElement;
   private elRaceBig!: HTMLElement;
   private elRaceMeta!: HTMLElement;
   private elRaceAgainBtn!: HTMLElement;
 
-  private elRodeoPanel!: HTMLElement;
-  private elRodeoTitle!: HTMLElement;
-  private elRodeoPhase!: HTMLElement;
-  private elRodeoSub!: HTMLElement;
-  private elRodeoTrack!: HTMLElement;
-  private elRodeoFill!: HTMLElement;
+  private elHuntPanel!: HTMLElement;
+  private elHuntTitle!: HTMLElement;
+  private elHuntPhase!: HTMLElement;
+  private elHuntSub!: HTMLElement;
+  private elSkillBar!: HTMLElement;
+  private elSkillNeedle!: HTMLElement;
+  private elHuntTrack!: HTMLElement;
+  private elHuntFill!: HTMLElement;
   private elTensionRow!: HTMLElement;
   private elTensionFill!: HTMLElement;
   private elRallyBtn!: HTMLElement;
   private elCutRopeBtn!: HTMLElement;
 
-  private elToast!: HTMLElement;
-
   private elMountBtn!: HTMLElement;
-  private elWhistleBtn!: HTMLElement;
-  private elBellBtn!: HTMLElement;
-  private elLassoHintBtn!: HTMLElement;
   private elFairRaceBtn!: HTMLElement;
   private elCorralBtn!: HTMLElement;
-  private elQualityBtn!: HTMLElement;
-  private elMusicBtn!: HTMLElement;
-  private elSpaceLegend!: HTMLElement;
+  private elSpaceHint!: HTMLElement;
+
+  // Diegetic Brass Boiler Instrument Cluster
+  private elBrassCluster!: HTMLElement;
+  private elGaugeNeedle!: SVGLineElement;
+  private elGaugeSpeed!: HTMLElement;
+  private elGaugeState!: HTMLElement;
+  private elCoalFill!: HTMLElement;
+  private elCoalVal!: HTMLElement;
+  private elWaterFill!: HTMLElement;
+  private elWaterVal!: HTMLElement;
 
   private elModalBackdrop!: HTMLElement;
   private elModalTabStable!: HTMLElement;
   private elModalTabBreed!: HTMLElement;
   private elModalTabUpgrades!: HTMLElement;
+  private elModalTabMap!: HTMLElement;
   private elModalTabMp!: HTMLElement;
   private elModalBody!: HTMLElement;
 
@@ -88,100 +118,131 @@ export class FrontierHud {
   private mountStaticDom(): void {
     this.root.innerHTML = `
       <div class="hud-top">
-        <div class="hud-card hud-interactive">
-          <div class="brand-row">
-            <span class="brand-title">IRON HORSES</span>
-            <span class="biome-pill" id="hud-biome">Sunlit Prairie</span>
-          </div>
-          <div class="stats-row">
-            <span class="stat-gold" id="hud-gold">$150</span>
-            <span id="hud-trophies">🏆 0</span>
-            <span class="stat-mount" id="hud-mount">🤠 BLUEY</span>
-            <span id="hud-speed">0 km/h</span>
-            <span class="fuel-pill" id="hud-coal">🪨 100%</span>
-            <span class="fuel-pill water" id="hud-water">💧 100%</span>
-            <span class="stat-climb" id="hud-climb" hidden>⛰️ COG</span>
-          </div>
+        <div class="ledger-strip hud-interactive">
+          <span class="ledger-brand">IRON HORSES</span>
+          <span class="ledger-stat gold" id="hud-gold">$150</span>
+          <span class="ledger-stat" id="hud-trophies">CUPS 0</span>
+          <span class="ledger-stat mount" id="hud-mount">BLUEY</span>
         </div>
 
-        <div class="hud-card warp-bar hud-interactive" aria-label="Frontier Fast Travel">
-          <button class="hud-btn" data-warp="prairie">🌾 Prairie</button>
-          <button class="hud-btn" data-warp="river">🌊 River</button>
-          <button class="hud-btn" data-warp="cliffs">⛰️ Cliffs</button>
-          <button class="hud-btn" data-warp="giants">🦖 Giants</button>
-          <button class="hud-btn" data-warp="fair">🎡 Fair</button>
-          <button class="hud-btn" data-warp="ranch">🐴 Ranch</button>
+        <div class="compass-wrap">
+          <div class="compass-ribbon">
+            <div class="compass-caret"></div>
+            <div class="compass-track" id="hud-compass-track"></div>
+          </div>
+          <div class="compass-region" id="hud-compass-region">REDROCK MEADOW</div>
         </div>
 
-        <div class="hud-card net-row hud-interactive">
-          <button class="hud-btn" data-open-modal="multiplayer" title="Multiplayer Room & Invite Link">
-            <span class="net-dot offline" id="hud-net-dot"></span>
-            <span id="hud-net-text">SOLO + POSSE</span>
+        <div class="utility-strip hud-interactive">
+          <button class="brass-btn" data-open-modal="map" title="Redrock Valley Map & Trail Guide">
+            ${ICON_MAP}<span>Valley Map</span>
           </button>
-          <button class="hud-btn primary" data-open-modal="stable" id="hud-stable-btn">Stable (1)</button>
-          <button class="hud-btn" data-open-modal="breed">🧬 Breed</button>
-          <button class="hud-btn" data-open-modal="upgrades">⚙️ Gear</button>
-          <button class="hud-btn" data-action="camera" id="hud-cam-btn">🎥 AUTO</button>
-          <button class="hud-btn" data-action="mute" id="hud-mute-btn">🔊</button>
+          <button class="brass-btn primary" data-open-modal="stable" id="hud-stable-btn">
+            ${ICON_BOOK}<span>Ranch (1)</span>
+          </button>
+          <button class="brass-btn" data-open-modal="upgrades">Gear</button>
+          <button class="brass-btn" data-open-modal="multiplayer" title="Posse Room">
+            <span class="net-dot offline" id="hud-net-dot"></span>
+            <span id="hud-net-text">SOLO</span>
+          </button>
+          <button class="brass-btn" data-action="camera" title="Cycle Camera [C]">
+            ${ICON_CAM}<span id="hud-cam-label">AUTO</span>
+          </button>
+          <button class="brass-btn" data-action="quality" title="Cycle Graphics [G]">
+            ${ICON_SPARK}<span id="hud-quality-label">ULTRA</span>
+          </button>
+          <button class="brass-btn" data-action="mute" id="hud-mute-btn" title="Toggle Audio">
+            ${ICON_SOUND_ON}
+          </button>
         </div>
       </div>
 
-      <div class="reel-banner" id="hud-banner" hidden>
-        <div class="reel-banner-title" id="hud-banner-title"></div>
-        <div class="reel-banner-sub" id="hud-banner-sub"></div>
+      <div class="frontier-banner" id="hud-banner" hidden>
+        <div class="frontier-banner-title" id="hud-banner-title"></div>
+        <div class="frontier-banner-sub" id="hud-banner-sub"></div>
       </div>
 
-      <div class="toast-pill" id="hud-toast" hidden></div>
+      <div class="toast-bar" id="hud-toast" hidden></div>
 
       <div class="race-card hud-interactive" id="hud-race-card" hidden>
-        <div style="font-size:11px;color:var(--muted);font-weight:700;">🎡 COUNTY FAIR DERBY</div>
+        <div class="race-kicker">COUNTY FAIR DERBY</div>
         <div class="race-big" id="hud-race-big">#1 / 6</div>
-        <div style="font-size:13px;font-weight:700;margin-top:4px;" id="hud-race-meta">LAP 1 / 3 · 0.0s</div>
+        <div style="font-size:12px;font-weight:700;margin-top:4px;color:var(--parchment-dim);" id="hud-race-meta">LAP 1 / 3 · 0.0s</div>
         <div style="margin-top:10px;display:flex;gap:6px;">
-          <button class="hud-btn primary" data-action="start-race" id="hud-race-again" hidden>Race Again</button>
-          <button class="hud-btn" data-action="exit-race">Exit Race</button>
+          <button class="brass-btn primary" data-action="start-race" id="hud-race-again" hidden>Race Again</button>
+          <button class="brass-btn" data-action="exit-race">Exit Race</button>
         </div>
       </div>
 
-      <div class="rodeo-panel hud-interactive" id="hud-rodeo-panel" hidden>
-        <div class="rodeo-title" id="hud-rodeo-title"></div>
-        <div class="rodeo-phase cooling" id="hud-rodeo-phase" hidden>🟢 BOILER COOLING — REEL NOW!</div>
-        <div class="rodeo-sub" id="hud-rodeo-sub"></div>
-        <div class="progress-track" id="hud-rodeo-track">
-          <div class="progress-fill" id="hud-rodeo-fill" style="width:0%"></div>
+      <div class="hunt-panel hud-interactive" id="hud-hunt-panel" hidden>
+        <div class="hunt-title" id="hud-hunt-title"></div>
+        <div class="hunt-phase cooling" id="hud-hunt-phase" hidden>BOILER COOLING — BRAKE [S] &amp; REEL!</div>
+        <div class="hunt-sub" id="hud-hunt-sub"></div>
+        <div class="skill-bar" id="hud-skill-bar" hidden>
+          <div class="skill-sweet"></div>
+          <div class="skill-needle" id="hud-skill-needle" style="left:10%"></div>
+        </div>
+        <div class="progress-track" id="hud-hunt-track" hidden>
+          <div class="progress-fill" id="hud-hunt-fill" style="width:0%"></div>
         </div>
         <div class="tension-row" id="hud-tension-row" hidden>
           <span>ROPE TENSION</span>
           <div class="tension-track"><div class="tension-fill" id="hud-tension-fill" style="width:25%"></div></div>
         </div>
-        <div class="rodeo-actions">
-          <button class="hud-btn primary" data-action="rally-posse" id="hud-rally-btn" hidden>
-            🤠 Rally 12-Wrangler Posse [P]
+        <div class="hunt-actions">
+          <button class="brass-btn primary" data-action="rally-posse" id="hud-rally-btn" hidden>
+            Rally 12-Wrangler Posse [P]
           </button>
-          <button class="hud-btn danger" data-action="release-lasso" id="hud-cut-rope-btn" hidden>Cut Rope</button>
+          <button class="brass-btn danger" data-action="release-lasso" id="hud-cut-rope-btn" hidden>Cut Rope</button>
         </div>
       </div>
 
-      <div class="hud-bottom">
-        <div class="hud-card action-strip hud-interactive">
-          <button class="hud-btn primary" data-action="toggle-mount" id="hud-mount-btn">🚂 Mount BLUEY [E]</button>
-          <button class="hud-btn" data-action="whistle" id="hud-whistle-btn" hidden>💨 Whistle Boost [SPACE]</button>
-          <button class="hud-btn" data-action="bell" id="hud-bell-btn" hidden>🔔 Bell [H]</button>
-          <button class="hud-btn" data-action="lasso-hint" id="hud-lasso-hint-btn">🪢 Hold/Tap [SPACE] to Lasso</button>
-          <button class="hud-btn primary" data-action="start-race" id="hud-fair-race-btn" hidden>🏁 Start County Fair Race [R]</button>
-          <button class="hud-btn primary" data-open-modal="breed" id="hud-corral-btn" hidden>🧬 Open Breeding Corral [B]</button>
-          <button class="hud-btn" data-action="quality" id="hud-quality-btn" title="Cycle Graphics Quality [G]">✨ ULTRA</button>
-          <button class="hud-btn" data-action="music" id="hud-music-btn" title="Toggle Frontier Soundtrack [M]">🎵 MUSIC</button>
+      <div class="hud-bottom-left">
+        <div class="context-actions hud-interactive">
+          <button class="brass-btn primary" data-action="toggle-mount" id="hud-mount-btn">Dismount [E]</button>
+          <button class="brass-btn primary" data-action="start-race" id="hud-fair-race-btn" hidden>Start Fair Derby [R]</button>
+          <button class="brass-btn primary" data-open-modal="breed" id="hud-corral-btn" hidden>Open Breeding Corral [B]</button>
         </div>
-
-        <div class="hud-card controls-legend">
-          <span><span class="kbd">WASD</span>Move / Drive</span>
-          <span><span class="kbd">SPACE</span><span id="hud-space-legend">Lasso &amp; Cinch</span></span>
+        <div class="quiet-hints">
+          <span><span class="kbd">WASD</span>Ride</span>
+          <span><span class="kbd">SHIFT</span>Powerslide</span>
+          <span><span class="kbd">SPACE</span><span id="hud-space-hint">Rope / Boost</span></span>
+          <span><span class="kbd">H</span>Bell Lure</span>
           <span><span class="kbd">E</span>Mount</span>
-          <span><span class="kbd">P</span>12-Posse</span>
-          <span><span class="kbd">B</span>Ranch</span>
-          <span><span class="kbd">C</span>Cam</span>
-          <span><span class="kbd">G</span>GFX</span>
+          <span><span class="kbd">B</span>Ledger</span>
+        </div>
+      </div>
+
+      <div class="brass-cluster" id="hud-brass-cluster">
+        <div class="gauge-dial-wrap">
+          <svg class="gauge-svg" viewBox="0 0 120 76">
+            <!-- Outer Brass Bezel Arc -->
+            <path d="M 12 64 A 48 48 0 0 1 108 64" fill="none" stroke="rgba(214,168,86,0.28)" stroke-width="8" stroke-linecap="round"/>
+            <!-- Golden Boiler Pressure Sweet-Spot Arc (68% - 95%) -->
+            <path d="M 86 24 A 48 48 0 0 1 107 57" fill="none" stroke="#f2c45a" stroke-width="8" stroke-linecap="round"/>
+            <!-- Redline Overpressure Tip -->
+            <path d="M 107 57 A 48 48 0 0 1 108 64" fill="none" stroke="#d94b3b" stroke-width="8" stroke-linecap="round"/>
+            <!-- Engraved Inner Ring -->
+            <path d="M 22 64 A 38 38 0 0 1 98 64" fill="none" stroke="rgba(244,234,212,0.16)" stroke-width="1"/>
+            <!-- Swinging Brass/Crimson Pressure Needle -->
+            <line id="hud-gauge-needle" x1="60" y1="64" x2="22" y2="52" stroke="#f5d27a" stroke-width="3" stroke-linecap="round"/>
+            <circle cx="60" cy="64" r="5.5" fill="#cfa050" stroke="#201610" stroke-width="2"/>
+          </svg>
+          <div class="gauge-speed" id="hud-gauge-speed">0</div>
+          <div class="gauge-unit">KM/H · PSI</div>
+          <div class="gauge-state-tag" id="hud-gauge-state" hidden>SWEET SPOT</div>
+        </div>
+        <div class="sight-tubes">
+          <div class="sight-tube">
+            <div class="tube-val" id="hud-coal-val">100</div>
+            <div class="tube-glass"><div class="tube-fill coal" id="hud-coal-fill" style="height:100%"></div></div>
+            <div class="tube-label">COAL</div>
+          </div>
+          <div class="sight-tube">
+            <div class="tube-val" id="hud-water-val">100</div>
+            <div class="tube-glass"><div class="tube-fill water" id="hud-water-fill" style="height:100%"></div></div>
+            <div class="tube-label">H2O</div>
+          </div>
         </div>
       </div>
 
@@ -189,12 +250,13 @@ export class FrontierHud {
         <div class="modal-box">
           <div class="modal-header">
             <div class="modal-tabs">
-              <button class="hud-btn" data-open-modal="stable" id="hud-tab-stable">🚂 Stable</button>
-              <button class="hud-btn" data-open-modal="breed" id="hud-tab-breed">🧬 Cross-Breed</button>
-              <button class="hud-btn" data-open-modal="upgrades" id="hud-tab-upgrades">⚙️ Gear Shop</button>
-              <button class="hud-btn" data-open-modal="multiplayer" id="hud-tab-mp">🤠 Posse Room</button>
+              <button class="brass-btn" data-open-modal="stable" id="hud-tab-stable">Stable</button>
+              <button class="brass-btn" data-open-modal="breed" id="hud-tab-breed">Cross-Breed</button>
+              <button class="brass-btn" data-open-modal="upgrades" id="hud-tab-upgrades">Gear Shop</button>
+              <button class="brass-btn" data-open-modal="map" id="hud-tab-map">Valley Map</button>
+              <button class="brass-btn" data-open-modal="multiplayer" id="hud-tab-mp">Posse Room</button>
             </div>
-            <button class="hud-btn" data-action="close-modal">✕ Close [ESC]</button>
+            <button class="brass-btn" data-action="close-modal">Close [ESC]</button>
           </div>
           <div class="modal-body" id="hud-modal-body"></div>
         </div>
@@ -202,57 +264,61 @@ export class FrontierHud {
     `;
 
     const q = <T extends HTMLElement>(id: string) => this.root.querySelector<T>(`#${id}`)!;
-    this.elBiome = q('hud-biome');
     this.elGold = q('hud-gold');
     this.elTrophies = q('hud-trophies');
     this.elMountLabel = q('hud-mount');
-    this.elSpeed = q('hud-speed');
-    this.elCoalBadge = q('hud-coal');
-    this.elWaterBadge = q('hud-water');
-    this.elClimbBadge = q('hud-climb');
+    this.elCompassTrack = q('hud-compass-track');
+    this.elCompassRegion = q('hud-compass-region');
 
     this.elNetDot = q('hud-net-dot');
     this.elNetText = q('hud-net-text');
     this.elStableCount = q('hud-stable-btn');
-    this.elCamBtn = q('hud-cam-btn');
+    this.elCamLabel = q('hud-cam-label');
+    this.elQualityLabel = q('hud-quality-label');
     this.elMuteBtn = q('hud-mute-btn');
 
     this.elBanner = q('hud-banner');
     this.elBannerTitle = q('hud-banner-title');
     this.elBannerSub = q('hud-banner-sub');
+    this.elToast = q('hud-toast');
 
     this.elRaceCard = q('hud-race-card');
     this.elRaceBig = q('hud-race-big');
     this.elRaceMeta = q('hud-race-meta');
     this.elRaceAgainBtn = q('hud-race-again');
 
-    this.elRodeoPanel = q('hud-rodeo-panel');
-    this.elRodeoTitle = q('hud-rodeo-title');
-    this.elRodeoPhase = q('hud-rodeo-phase');
-    this.elRodeoSub = q('hud-rodeo-sub');
-    this.elRodeoTrack = q('hud-rodeo-track');
-    this.elRodeoFill = q('hud-rodeo-fill');
+    this.elHuntPanel = q('hud-hunt-panel');
+    this.elHuntTitle = q('hud-hunt-title');
+    this.elHuntPhase = q('hud-hunt-phase');
+    this.elHuntSub = q('hud-hunt-sub');
+    this.elSkillBar = q('hud-skill-bar');
+    this.elSkillNeedle = q('hud-skill-needle');
+    this.elHuntTrack = q('hud-hunt-track');
+    this.elHuntFill = q('hud-hunt-fill');
     this.elTensionRow = q('hud-tension-row');
     this.elTensionFill = q('hud-tension-fill');
     this.elRallyBtn = q('hud-rally-btn');
     this.elCutRopeBtn = q('hud-cut-rope-btn');
 
-    this.elToast = q('hud-toast');
-
     this.elMountBtn = q('hud-mount-btn');
-    this.elWhistleBtn = q('hud-whistle-btn');
-    this.elBellBtn = q('hud-bell-btn');
-    this.elLassoHintBtn = q('hud-lasso-hint-btn');
     this.elFairRaceBtn = q('hud-fair-race-btn');
     this.elCorralBtn = q('hud-corral-btn');
-    this.elQualityBtn = q('hud-quality-btn');
-    this.elMusicBtn = q('hud-music-btn');
-    this.elSpaceLegend = q('hud-space-legend');
+    this.elSpaceHint = q('hud-space-hint');
+
+    this.elBrassCluster = q('hud-brass-cluster');
+    this.elGaugeNeedle = this.root.querySelector<SVGLineElement>('#hud-gauge-needle')!;
+    this.elGaugeSpeed = q('hud-gauge-speed');
+    this.elGaugeState = q('hud-gauge-state');
+    this.elCoalFill = q('hud-coal-fill');
+    this.elCoalVal = q('hud-coal-val');
+    this.elWaterFill = q('hud-water-fill');
+    this.elWaterVal = q('hud-water-val');
 
     this.elModalBackdrop = q('hud-modal-backdrop');
     this.elModalTabStable = q('hud-tab-stable');
     this.elModalTabBreed = q('hud-tab-breed');
     this.elModalTabUpgrades = q('hud-tab-upgrades');
+    this.elModalTabMap = q('hud-tab-map');
     this.elModalTabMp = q('hud-tab-mp');
     this.elModalBody = q('hud-modal-body');
 
@@ -274,6 +340,7 @@ export class FrontierHud {
     if (warpBtn) {
       const k = warpBtn.dataset.warp as 'prairie' | 'river' | 'cliffs' | 'giants' | 'fair' | 'ranch';
       this.engine.warpToLandmark(k);
+      this.closeModal();
       return;
     }
 
@@ -309,17 +376,10 @@ export class FrontierHud {
       this.closeModal();
     } else if (action === 'toggle-mount') {
       this.engine.toggleMount();
-    } else if (action === 'whistle') {
-      this.engine.triggerSteamBoost();
-    } else if (action === 'bell') {
-      this.engine.audio.playBell();
     } else if (action === 'camera') {
       this.engine.cycleCameraMode();
     } else if (action === 'quality') {
       this.engine.cycleQualityTier();
-    } else if (action === 'music') {
-      this.engine.audio.setMusicEnabled(!this.engine.audio.isMusicEnabled());
-      this.engine.showToast(`Frontier Soundtrack: ${this.engine.audio.isMusicEnabled() ? 'ON' : 'OFF'}`);
     } else if (action === 'mute') {
       this.engine.audio.setMuted(!this.engine.audio.isMuted());
     } else if (action === 'rally-posse') {
@@ -344,9 +404,7 @@ export class FrontierHud {
       const room = this.lastSnap?.roomId ?? 'FRONTIER1';
       const url = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(room)}`;
       void navigator.clipboard?.writeText(url);
-      this.engine.showToast('Copied multiplayer invite URL!');
-    } else if (action === 'lasso-hint') {
-      this.engine.showToast('Walk near a wild steam train, then hold & release [SPACE] or Left-Click!');
+      this.engine.showToast('Copied posse invite link!');
     }
   };
 
@@ -416,31 +474,100 @@ export class FrontierHud {
     if (this.lastSnap) this.render(this.lastSnap);
   }
 
+  private renderCompass(headingDeg: number, pips: CompassPip[]): void {
+    const fovDeg = 128; // Horizontal span shown across the compass ribbon
+    const parts: string[] = [];
+
+    for (const c of CARDINALS) {
+      let rel = (c.deg - headingDeg) % 360;
+      if (rel > 180) rel -= 360;
+      if (rel < -180) rel += 360;
+      if (Math.abs(rel) > fovDeg * 0.52) continue;
+      const pct = 50 + (rel / fovDeg) * 100;
+      parts.push(
+        `<span class="compass-tick${c.major ? ' major' : ''}" style="left:${pct.toFixed(1)}%">${c.label}</span>`,
+      );
+    }
+
+    // Prioritize active hunt target first, then landmarks, suppressing colliding labels within 19°!
+    const orderedPips = [...pips].sort((a, b) =>
+      a.kind === 'hunt' ? -1 : b.kind === 'hunt' ? 1 : a.dist - b.dist,
+    );
+    const placedBearings: number[] = [];
+    for (const p of orderedPips) {
+      if (Math.abs(p.bearingDeg) > fovDeg * 0.45) continue;
+      if (placedBearings.some((b) => Math.abs(b - p.bearingDeg) < 19)) continue;
+      placedBearings.push(p.bearingDeg);
+      const pct = 50 + (p.bearingDeg / fovDeg) * 100;
+      const cls = p.kind === 'river' ? ' river' : p.kind === 'hunt' ? ' hunt' : '';
+      parts.push(
+        `<span class="compass-pip${cls}" style="left:${pct.toFixed(1)}%">${escapeHtml(p.label)} ${p.dist}m</span>`,
+      );
+    }
+
+    this.elCompassTrack.innerHTML = parts.join('');
+  }
+
   render(snap: HudSnapshot): void {
     this.lastSnap = snap;
 
-    this.elBiome.textContent = BIOME_LABELS[snap.biome] ?? snap.biome;
     this.elGold.textContent = `$${snap.gold}`;
-    this.elTrophies.textContent = `🏆 ${snap.trophies}`;
-    this.elMountLabel.textContent = `${snap.mode === 'mounted' ? '🚂' : '🤠'} ${snap.activeMount.name}`;
-    this.elSpeed.textContent = `${snap.speedKmh} km/h`;
-
-    this.elCoalBadge.textContent = `🪨 ${snap.boilerCoal}%`;
-    this.elCoalBadge.className = `fuel-pill${snap.boilerCoal < 20 ? ' low' : ''}`;
-    this.elWaterBadge.textContent = snap.refillingWater
-      ? `💦 ${snap.boilerWater}%`
-      : `💧 ${snap.boilerWater}%`;
-    this.elWaterBadge.className = `fuel-pill water${snap.boilerWater < 20 ? ' low' : ''}${snap.refillingWater ? ' filling' : ''}`;
-    this.elClimbBadge.hidden = !(snap.mode === 'mounted' && snap.canClimbCurrentSlope);
+    this.elTrophies.textContent = `CUPS ${snap.trophies}`;
+    this.elMountLabel.textContent = snap.activeMount.name;
+    this.elCompassRegion.textContent = BIOME_LABELS[snap.biome] ?? snap.biome;
+    this.renderCompass(snap.headingDeg, snap.compassPips);
 
     this.elNetDot.className = `net-dot ${snap.netStatus}`;
     this.elNetText.textContent =
-      snap.netStatus === 'connected' ? `${snap.roomId} (${snap.playerCount}/12)` : 'SOLO';
-    this.elStableCount.textContent = `Stable (${snap.stable.length})`;
-    this.elCamBtn.textContent = `🎥 ${snap.cameraMode.toUpperCase()}`;
-    this.elMuteBtn.textContent = snap.muted ? '🔇' : '🔊';
+      snap.netStatus === 'connected' ? `${snap.roomId} (${snap.playerCount})` : 'SOLO';
+    this.elStableCount.innerHTML = `${ICON_BOOK}<span>Ranch (${snap.stable.length})</span>`;
+    this.elCamLabel.textContent = snap.cameraMode.toUpperCase();
+    this.elQualityLabel.textContent = snap.qualityTier.toUpperCase();
+    this.elMuteBtn.innerHTML = snap.muted ? ICON_SOUND_OFF : ICON_SOUND_ON;
 
-    if (snap.bannerText) {
+    // Diegetic Brass Pressure Dial & Coal/Water Glass Sight-Tubes
+    this.elBrassCluster.hidden = false;
+    const psiRatio = Math.max(0, Math.min(1, snap.boilerPressure / 100));
+    const needleAng = Math.PI * (1 - psiRatio); // PI (left = 0 PSI) -> 0 (right = 100 PSI)
+    const nx = 60 + Math.cos(needleAng) * 40;
+    const ny = 64 - Math.sin(needleAng) * 40;
+    this.elGaugeNeedle.setAttribute('x2', nx.toFixed(1));
+    this.elGaugeNeedle.setAttribute('y2', ny.toFixed(1));
+    this.elGaugeNeedle.setAttribute(
+      'stroke',
+      snap.boilerPressure >= 95 ? '#e85a47' : snap.inSweetSpot ? '#f5d27a' : '#e6d8be',
+    );
+    this.elGaugeSpeed.textContent = String(snap.speedKmh);
+
+    if (snap.airborne) {
+      this.elGaugeState.hidden = false;
+      this.elGaugeState.className = 'gauge-state-tag drift';
+      this.elGaugeState.textContent = 'AIRBORNE';
+    } else if (snap.drifting) {
+      this.elGaugeState.hidden = false;
+      this.elGaugeState.className = 'gauge-state-tag drift';
+      this.elGaugeState.textContent = snap.driftCharge >= 0.34 ? 'DRIFT SURGE READY' : 'POWERSLIDE';
+    } else if (snap.inSweetSpot && snap.mode === 'mounted') {
+      this.elGaugeState.hidden = false;
+      this.elGaugeState.className = 'gauge-state-tag';
+      this.elGaugeState.textContent = 'SWEET SPOT +18%';
+    } else if (snap.refillingWater) {
+      this.elGaugeState.hidden = false;
+      this.elGaugeState.className = 'gauge-state-tag';
+      this.elGaugeState.textContent = 'SCOOPING WATER';
+    } else {
+      this.elGaugeState.hidden = true;
+    }
+
+    this.elCoalFill.style.height = `${Math.max(2, snap.boilerCoal)}%`;
+    this.elCoalFill.className = `tube-fill coal${snap.boilerCoal < 20 ? ' low' : ''}`;
+    this.elCoalVal.textContent = `${snap.boilerCoal}`;
+    this.elWaterFill.style.height = `${Math.max(2, snap.boilerWater)}%`;
+    this.elWaterFill.className = `tube-fill water${snap.boilerWater < 20 ? ' low' : ''}`;
+    this.elWaterVal.textContent = `${snap.boilerWater}`;
+
+    // Never stack toast text on top of the cinematic title banner!
+    if (snap.bannerText && !snap.toastText) {
       this.elBanner.hidden = false;
       this.elBannerTitle.textContent = snap.bannerText;
       this.elBannerSub.hidden = !snap.bannerSubtext;
@@ -460,7 +587,7 @@ export class FrontierHud {
       this.elRaceCard.hidden = false;
       this.elRaceBig.textContent =
         snap.race.countdown > 0
-          ? `READY: ${Math.ceil(snap.race.countdown)}`
+          ? `READY ${Math.ceil(snap.race.countdown)}`
           : `#${snap.race.place} / ${snap.race.totalRacers}`;
       this.elRaceMeta.textContent = `LAP ${snap.race.lap} / ${snap.race.totalLaps} · ${snap.race.elapsed.toFixed(1)}s`;
       this.elRaceAgainBtn.hidden = !snap.race.finished;
@@ -468,61 +595,98 @@ export class FrontierHud {
       this.elRaceCard.hidden = true;
     }
 
+    // Context-Aware Hunt, Skill-Shot Wind-Up, & Rodeo Panel
     if (snap.lasso.active) {
-      this.elRodeoPanel.hidden = false;
-      this.elRodeoTitle.textContent = `${snap.lasso.targetIsGiant ? '🦖 GIANT RODEO: ' : '🤠 LASSOED: '}${snap.lasso.targetName ?? ''}`;
-      this.elRodeoPhase.hidden = false;
-      if (snap.lasso.phase === 'surging') {
-        this.elRodeoPhase.className = 'rodeo-phase surging';
-        this.elRodeoPhase.textContent = '🔥 STEAM SURGE — HOLD FIRE / GIVE SLACK!';
+      this.elHuntPanel.hidden = false;
+      this.elHuntTitle.textContent = `${snap.lasso.targetIsGiant ? 'LEVIATHAN RODEO: ' : 'ROPED: '}${snap.lasso.targetName ?? ''}`;
+      this.elHuntPhase.hidden = false;
+      if (snap.lasso.targetStunned) {
+        this.elHuntPhase.className = 'hunt-phase stunned';
+        this.elHuntPhase.textContent = 'STUNNED — BRAKE [S] & TAP [SPACE] NOW!';
+      } else if (snap.lasso.phase === 'surging') {
+        this.elHuntPhase.className = 'hunt-phase surging';
+        this.elHuntPhase.textContent = 'STEAM SURGE — EASE BRAKES / GIVE SLACK!';
       } else {
-        this.elRodeoPhase.className = 'rodeo-phase cooling';
-        this.elRodeoPhase.textContent = '🟢 BOILER COOLING — TAP [SPACE] TO REEL!';
+        this.elHuntPhase.className = 'hunt-phase cooling';
+        this.elHuntPhase.textContent =
+          snap.mode === 'mounted'
+            ? 'BOILER COOLING — BRAKE [S] & TAP [SPACE] TO DRAG!'
+            : 'BOILER COOLING — TAP [SPACE] TO REEL!';
       }
-      this.elRodeoSub.textContent = snap.lasso.targetIsGiant
-        ? `${snap.lasso.targetSpecies ?? ''} · WRANGLERS ON ROPE: ${snap.lasso.activeWranglers} / ${snap.lasso.requiredWranglers}`
-        : `${snap.lasso.targetSpecies ?? ''} · Tame: ${snap.lasso.tameProgress}%`;
-      this.elRodeoTrack.hidden = false;
-      this.elRodeoFill.className = `progress-fill${snap.lasso.targetIsGiant ? ' giant' : ''}`;
-      this.elRodeoFill.style.width = `${snap.lasso.tameProgress}%`;
+      this.elHuntSub.textContent = snap.lasso.targetIsGiant
+        ? `${snap.lasso.targetSpecies ?? ''} · WRANGLERS: ${snap.lasso.activeWranglers} / ${snap.lasso.requiredWranglers}`
+        : `${snap.lasso.targetSpecies ?? ''} · Wild Spirit Broken: ${snap.lasso.tameProgress}%`;
+      this.elSkillBar.hidden = true;
+      this.elHuntTrack.hidden = false;
+      this.elHuntFill.className = `progress-fill${snap.lasso.targetIsGiant ? ' giant' : ''}`;
+      this.elHuntFill.style.width = `${snap.lasso.tameProgress}%`;
       this.elTensionRow.hidden = false;
       const tensionPct = Math.round(snap.lasso.tension * 100);
       this.elTensionFill.style.width = `${tensionPct}%`;
       this.elTensionFill.className = `tension-fill${tensionPct > 75 ? ' danger' : ''}`;
       this.elRallyBtn.hidden = !(snap.lasso.targetIsGiant && snap.lasso.activeWranglers < 12);
       this.elCutRopeBtn.hidden = false;
+    } else if (snap.lasso.windingUp) {
+      this.elHuntPanel.hidden = false;
+      this.elHuntTitle.textContent = `SKILL-SHOT LASSO · ${snap.nearWildTrain?.name ?? 'WILD ENGINE'}`;
+      this.elHuntPhase.hidden = false;
+      this.elHuntPhase.className = `hunt-phase ${snap.lasso.inSweetSpot ? 'cooling' : 'stunned'}`;
+      this.elHuntPhase.textContent = snap.lasso.inSweetSpot
+        ? 'RELEASE NOW — PERFECT CATCH!'
+        : 'TIMING... RELEASE IN THE GREEN ZONE';
+      this.elHuntSub.textContent = snap.lasso.targetHint ?? '';
+      this.elSkillBar.hidden = false;
+      this.elSkillNeedle.style.left = `${Math.round(snap.lasso.windCharge * 100)}%`;
+      this.elHuntTrack.hidden = true;
+      this.elTensionRow.hidden = true;
+      this.elRallyBtn.hidden = true;
+      this.elCutRopeBtn.hidden = true;
     } else if (snap.lasso.canRallyPosse) {
-      this.elRodeoPanel.hidden = false;
-      this.elRodeoTitle.textContent = '🦖 COLOSSAL GIANT LEVIATHAN SPOTTED!';
-      this.elRodeoPhase.hidden = true;
-      this.elRodeoSub.textContent =
-        'It takes 12 wranglers to bring down a Giant — rally AI cowboys or invite friends!';
-      this.elRodeoTrack.hidden = true;
+      this.elHuntPanel.hidden = false;
+      this.elHuntTitle.textContent = 'IRON LEVIATHAN SPOTTED';
+      this.elHuntPhase.hidden = true;
+      this.elHuntSub.textContent = 'Takes 12 wranglers to bring down a Giant — rally AI cowboys or friends!';
+      this.elSkillBar.hidden = true;
+      this.elHuntTrack.hidden = true;
       this.elTensionRow.hidden = true;
       this.elRallyBtn.hidden = false;
       this.elCutRopeBtn.hidden = true;
+    } else if (snap.nearWildTrain && !snap.race.active) {
+      this.elHuntPanel.hidden = false;
+      this.elHuntTitle.textContent = `${snap.nearWildTrain.name} · ${snap.nearWildTrain.species} (${snap.nearWildTrain.dist}m)`;
+      this.elHuntPhase.hidden = !snap.nearWildTrain.stunned;
+      if (snap.nearWildTrain.stunned) {
+        this.elHuntPhase.className = 'hunt-phase stunned';
+        this.elHuntPhase.textContent = 'STUNNED — HOLD & RELEASE [SPACE] TO ROPE!';
+      }
+      this.elHuntSub.textContent = snap.lasso.targetHint ?? '';
+      this.elSkillBar.hidden = true;
+      this.elHuntTrack.hidden = true;
+      this.elTensionRow.hidden = true;
+      this.elRallyBtn.hidden = true;
+      this.elCutRopeBtn.hidden = true;
     } else {
-      this.elRodeoPanel.hidden = true;
+      this.elHuntPanel.hidden = true;
     }
 
     this.elMountBtn.textContent =
-      snap.mode === 'mounted' ? '🤠 Dismount [E]' : `🚂 Mount ${snap.activeMount.name} [E]`;
-    this.elWhistleBtn.hidden = snap.mode !== 'mounted';
-    this.elBellBtn.hidden = snap.mode !== 'mounted';
-    this.elLassoHintBtn.hidden = snap.mode === 'mounted';
+      snap.mode === 'mounted' ? 'Dismount [E]' : `Mount ${snap.activeMount.name} [E]`;
     this.elFairRaceBtn.hidden = !(snap.nearFair && !snap.race.active);
     this.elCorralBtn.hidden = !snap.nearCorral;
-    this.elQualityBtn.textContent = `✨ ${snap.qualityTier.toUpperCase()}`;
-    this.elMusicBtn.textContent = snap.musicEnabled ? '🎵 MUSIC' : '🎵 OFF';
-    this.elSpaceLegend.textContent = snap.mode === 'mounted' ? 'Whistle Boost' : 'Lasso & Cinch';
+    this.elSpaceHint.textContent = snap.lasso.active
+      ? 'Cinch Rope'
+      : snap.lasso.canLassoMounted || snap.mode === 'onfoot'
+        ? 'Hold & Release Lasso'
+        : 'Whistle Boost';
 
     if (this.activeModal) {
       this.elModalBackdrop.hidden = false;
-      this.elModalTabStable.textContent = `🚂 Stable (${snap.stable.length})`;
-      this.elModalTabStable.className = `hud-btn${this.activeModal === 'stable' ? ' primary' : ''}`;
-      this.elModalTabBreed.className = `hud-btn${this.activeModal === 'breed' ? ' primary' : ''}`;
-      this.elModalTabUpgrades.className = `hud-btn${this.activeModal === 'upgrades' ? ' primary' : ''}`;
-      this.elModalTabMp.className = `hud-btn${this.activeModal === 'multiplayer' ? ' primary' : ''}`;
+      this.elModalTabStable.textContent = `Stable (${snap.stable.length})`;
+      this.elModalTabStable.className = `brass-btn${this.activeModal === 'stable' ? ' primary' : ''}`;
+      this.elModalTabBreed.className = `brass-btn${this.activeModal === 'breed' ? ' primary' : ''}`;
+      this.elModalTabUpgrades.className = `brass-btn${this.activeModal === 'upgrades' ? ' primary' : ''}`;
+      this.elModalTabMap.className = `brass-btn${this.activeModal === 'map' ? ' primary' : ''}`;
+      this.elModalTabMp.className = `brass-btn${this.activeModal === 'multiplayer' ? ' primary' : ''}`;
 
       const modalKey = `${this.activeModal}:${snap.stable.length}:${snap.activeMountIndex}:${this.breedParentA}:${this.breedParentB}:${snap.gold}:${snap.lassoTier}:${snap.boilerTier}:${snap.netStatus}:${snap.roomId}:${snap.playerCount}`;
       if (modalKey !== this.lastModalKey) {
@@ -541,15 +705,71 @@ export class FrontierHud {
       this.elModalBody.innerHTML = this.renderBreedTab(snap, snap.stable.length >= 2);
     } else if (this.activeModal === 'upgrades') {
       this.elModalBody.innerHTML = this.renderUpgradesTab(snap);
+    } else if (this.activeModal === 'map') {
+      this.elModalBody.innerHTML = this.renderValleyMapTab(snap);
     } else if (this.activeModal === 'multiplayer') {
       this.elModalBody.innerHTML = this.renderMultiplayerTab(snap);
     }
   }
 
+  private renderValleyMapTab(snap: HudSnapshot): string {
+    const spots: { key: string; name: string; desc: string }[] = [
+      {
+        key: 'prairie',
+        name: 'Redrock Meadow',
+        desc: 'Wild 4-4-0 Mustang herds grazing along the sunlit homestead road.',
+      },
+      {
+        key: 'river',
+        name: 'Sunlit River Ford',
+        desc: 'Shallow turquoise river crossing — splash through to refill Boiler Water.',
+      },
+      {
+        key: 'cliffs',
+        name: 'Echo Mesa Switchback',
+        desc: 'Ring Brass Bell [H] to lure Cog Climbers down, or scale to Apex Summit Coal.',
+      },
+      {
+        key: 'giants',
+        name: 'Giant Lagoon Basin',
+        desc: 'Home of Iron Leviathan — press [P] to rally a 12-Wrangler Posse.',
+      },
+      {
+        key: 'fair',
+        name: 'Redrock County Fair',
+        desc: '3-Lap dirt oval derby against 5 rival locomotives for gold & trophies.',
+      },
+      {
+        key: 'ranch',
+        name: 'Iron Horse Ranch',
+        desc: 'Free Coal & Water top-off at the Water Tower, Cross-Breeding Corral & Gear.',
+      },
+    ];
+    return `
+      <div style="font-size:13px;color:var(--parchment-dim);">
+        Follow the red-dirt valley roads &amp; top horizon compass — or dispatch directly to any Redrock Valley landmark below.
+        Current location: <strong style="color:var(--brass-bright)">${escapeHtml(BIOME_LABELS[snap.biome] ?? snap.biome)}</strong> (${snap.coords.x}, ${snap.coords.z})
+      </div>
+      <div class="valley-map-grid">
+        ${spots
+          .map(
+            (s) => `
+          <div class="train-card">
+            <div class="serif" style="font-weight:900;font-size:15px;color:var(--brass-bright)">${s.name}</div>
+            <div style="font-size:12px;color:var(--parchment-dim);flex:1">${s.desc}</div>
+            <button class="brass-btn primary" data-warp="${s.key}">Ride To ${s.name}</button>
+          </div>
+        `,
+          )
+          .join('')}
+      </div>
+    `;
+  }
+
   private renderStableTab(snap: HudSnapshot): string {
     return `
-      <div style="font-size:13px;color:var(--muted);">
-        Your tamed &amp; cross-bred Iron Horses are saved automatically. Switch active mount anytime (or press <span class="kbd">1-9</span>).
+      <div style="font-size:13px;color:var(--parchment-dim);">
+        Your tamed &amp; cross-bred locomotives save automatically. Switch active mount anytime (or press <span class="kbd">1-9</span>).
       </div>
       <div class="stable-grid">
         ${snap.stable.map((g, idx) => this.renderTrainCard(g, idx, idx === snap.activeMountIndex)).join('')}
@@ -559,11 +779,11 @@ export class FrontierHud {
 
   private renderTrainCard(g: LocomotiveGenome, idx: number, isActive: boolean): string {
     const traits: string[] = [];
-    if (g.hasCogGears || g.stats.cliffGrip >= 60) traits.push('⛰️ Cliff Climber');
-    if (g.hasStreamlineCowl) traits.push('⚡ Streamlined');
-    if (g.hasTender) traits.push('🪨 Coal Tender');
-    if (g.scale >= 2.0) traits.push('🦖 Colossal Giant');
-    if (g.breed === 'hybrid') traits.push(`🧬 Gen-${g.generation} Hybrid`);
+    if (g.hasCogGears || g.stats.cliffGrip >= 60) traits.push('Cliff Climber');
+    if (g.hasStreamlineCowl) traits.push('Streamlined');
+    if (g.hasTender) traits.push('Coal Tender');
+    if (g.scale >= 2.0) traits.push('Colossal Giant');
+    if (g.breed === 'hybrid') traits.push(`Gen-${g.generation} Hybrid`);
 
     return `
       <div class="train-card ${isActive ? 'active' : ''}">
@@ -572,13 +792,13 @@ export class FrontierHud {
             <div class="swatch-stripe" style="background:${g.secondaryColor}"></div>
           </div>
           <div>
-            <div style="font-weight:700;font-size:15px;color:${isActive ? 'var(--gold)' : '#fff'}">${escapeHtml(g.name)}</div>
-            <div style="font-size:11.5px;color:var(--muted)">${escapeHtml(g.speciesTitle)}</div>
+            <div class="serif" style="font-weight:900;font-size:15px;color:${isActive ? 'var(--brass-bright)' : 'var(--parchment)'}">${escapeHtml(g.name)}</div>
+            <div style="font-size:11.5px;color:var(--parchment-dim)">${escapeHtml(g.speciesTitle)}</div>
           </div>
         </div>
         ${
           g.parents
-            ? `<div style="font-size:11px;color:#ffd89b">Parents: ${escapeHtml(g.parents[0])} × ${escapeHtml(g.parents[1])}</div>`
+            ? `<div style="font-size:11px;color:#f0cfa0">Lineage: ${escapeHtml(g.parents[0])} × ${escapeHtml(g.parents[1])}</div>`
             : ''
         }
         <div class="trait-chips">
@@ -589,8 +809,8 @@ export class FrontierHud {
         ${statRow('Cliff Grip', g.stats.cliffGrip, 100)}
         ${statRow('River Ford', Math.round(g.stats.waterFording * 100), 100)}
         <div style="display:flex;gap:6px;margin-top:4px;">
-          <button class="hud-btn ${isActive ? 'active' : 'primary'}" style="flex:1" data-select-mount="${idx}">
-            ${isActive ? '✓ Active Mount' : 'Ride This Train'}
+          <button class="brass-btn ${isActive ? '' : 'primary'}" style="flex:1;justify-content:center;" data-select-mount="${idx}">
+            ${isActive ? 'Active Mount' : 'Ride This Engine'}
           </button>
         </div>
       </div>
@@ -600,15 +820,15 @@ export class FrontierHud {
   private renderBreedTab(snap: HudSnapshot, canBreedNow: boolean): string {
     if (!canBreedNow) {
       return `
-        <div style="padding:18px;border:1px dashed var(--border-gold);border-radius:10px;text-align:center;">
-          <div style="font-family:'Bungee',sans-serif;font-size:18px;color:var(--gold);margin-bottom:6px;">
-            CATCH ONE MORE IRON HORSE TO BREED!
+        <div style="padding:20px;border:1px dashed var(--brass-border);border-radius:5px;text-align:center;">
+          <div class="serif" style="font-size:18px;font-weight:900;color:var(--brass-bright);margin-bottom:6px;">
+            WRANGLE ONE MORE ENGINE TO BREED
           </div>
-          <div style="font-size:14px;color:var(--muted);margin-bottom:14px;">
+          <div style="font-size:13.5px;color:var(--parchment-dim);margin-bottom:14px;">
             You currently have <strong>${snap.stable.length}</strong> locomotive in your stable (${escapeHtml(snap.stable[0]?.name ?? 'BLUEY')}).
-            Lasso any wild Classic, Cliff-Climber, Streamliner, or Giant out on the frontier, then come back here to mix two breeds into a new hybrid!
+            Chase down any wild 4-4-0, Echo Mesa Climber, Painted Gorge Streamliner, or Giant Leviathan, then return to cross-breed a hybrid!
           </div>
-          <button class="hud-btn primary" data-action="close-modal">Back to the Frontier</button>
+          <button class="brass-btn primary" data-action="close-modal">Return to Redrock Valley</button>
         </div>
       `;
     }
@@ -638,19 +858,19 @@ export class FrontierHud {
     );
 
     return `
-      <div style="font-size:13px;color:var(--muted);">
-        Mix any two breeds in your Ranch Corral to create a new <strong>Hybrid Iron Horse</strong> with inherited anatomy, blended livery, and hybrid vigor!
+      <div style="font-size:13px;color:var(--parchment-dim);">
+        Cross any two breeds in Iron Horse Ranch Corral to forge a <strong>Hybrid Locomotive</strong> with combined traits and hybrid vigor.
       </div>
       <div class="breed-layout">
         <div class="train-card">
-          <div style="font-weight:700;color:var(--gold)">PARENT A</div>
+          <div class="serif" style="font-weight:900;color:var(--brass-bright)">PARENT A</div>
           <select class="field-select" id="breed-parent-a">${optionsHtml(this.breedParentA)}</select>
           ${statRow('Speed', pA.stats.topSpeed, 44)}
           ${statRow('Power', pA.stats.power, 100)}
           ${statRow('Cliff Grip', pA.stats.cliffGrip, 100)}
         </div>
         <div class="train-card">
-          <div style="font-weight:700;color:var(--gold)">PARENT B</div>
+          <div class="serif" style="font-weight:900;color:var(--brass-bright)">PARENT B</div>
           <select class="field-select" id="breed-parent-b">${optionsHtml(this.breedParentB)}</select>
           ${statRow('Speed', pB.stats.topSpeed, 44)}
           ${statRow('Power', pB.stats.power, 100)}
@@ -658,13 +878,13 @@ export class FrontierHud {
         </div>
       </div>
 
-      <div class="train-card" style="border-color:var(--border-gold);background:rgba(255,210,74,0.06)">
-        <div style="font-weight:700;color:var(--gold)">🧬 PREDICTED HYBRID OFFSPRING</div>
+      <div class="train-card active">
+        <div class="serif" style="font-weight:900;color:var(--brass-bright)">PREDICTED HYBRID OFFSPRING</div>
         <div class="trait-chips">
           <span class="trait-chip gold">Est. Speed ~${estSpeed}</span>
           <span class="trait-chip gold">Est. Power ~${estPower}</span>
-          ${inheritsCliff ? '<span class="trait-chip">⛰️ Inherits Cliff-Climbing Cogs!</span>' : ''}
-          ${inheritsStreamline ? '<span class="trait-chip">⚡ Inherits Streamlined Cowl!</span>' : ''}
+          ${inheritsCliff ? '<span class="trait-chip">Inherits Cliff-Climbing Cogs</span>' : ''}
+          ${inheritsStreamline ? '<span class="trait-chip">Inherits Streamlined Cowl</span>' : ''}
           <span class="trait-chip">Gen-${Math.max(pA.generation, pB.generation) + 1}</span>
         </div>
         <div style="display:flex;gap:10px;align-items:center;margin-top:6px;flex-wrap:wrap;">
@@ -674,15 +894,15 @@ export class FrontierHud {
             class="field-input"
             style="flex:1;min-width:190px;"
             maxlength="14"
-            placeholder="Optional hybrid nameplate (e.g. CANYON BULLET)"
+            placeholder="Optional nameplate (e.g. CANYON BULLET)"
             value="${escapeHtml(this.breedCustomName)}"
           />
           <button
-            class="hud-btn primary"
+            class="brass-btn primary"
             data-action="do-breed"
             ${this.breedParentA === this.breedParentB ? 'disabled' : ''}
           >
-            ✨ Breed in Ranch Corral
+            Breed in Ranch Corral
           </button>
         </div>
       </div>
@@ -696,22 +916,22 @@ export class FrontierHud {
     const nextBoiler = BOILER_TIERS.find((t) => t.tier === snap.boilerTier + 1);
 
     return `
-      <div style="font-size:13px;color:var(--muted);">
-        Spend County Fair winnings, Mesa Summit coal bounties, and Giant rewards to upgrade your wrangling rig! Available Gold: <strong style="color:var(--gold)">$${snap.gold}</strong>
+      <div style="font-size:13px;color:var(--parchment-dim);">
+        Spend bounty gold, freight crate loot, and derby winnings on wrangling gear. Available Gold: <strong style="color:var(--brass-bright)">$${snap.gold}</strong>
       </div>
       <div class="breed-layout">
         <div class="train-card">
-          <div style="font-weight:700;color:var(--gold)">🪢 LASSO RIG (TIER ${snap.lassoTier}/3)</div>
+          <div class="serif" style="font-weight:900;color:var(--brass-bright)">LASSO RIG · TIER ${snap.lassoTier}/3</div>
           <div style="font-size:15px;font-weight:700;">${escapeHtml(curLasso.name)}</div>
-          <div style="font-size:12px;color:var(--muted);">${escapeHtml(curLasso.description)}</div>
+          <div style="font-size:12px;color:var(--parchment-dim);">${escapeHtml(curLasso.description)}</div>
           ${
             nextLasso
               ? `
-            <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border-soft);">
-              <div style="font-size:12px;color:#ffe388;font-weight:700;">NEXT: ${escapeHtml(nextLasso.name)} ($${nextLasso.cost})</div>
-              <div style="font-size:12px;color:var(--muted);margin:4px 0 8px;">${escapeHtml(nextLasso.description)}</div>
+            <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--brass-soft);">
+              <div style="font-size:12px;color:var(--brass-bright);font-weight:700;">NEXT: ${escapeHtml(nextLasso.name)} ($${nextLasso.cost})</div>
+              <div style="font-size:12px;color:var(--parchment-dim);margin:4px 0 8px;">${escapeHtml(nextLasso.description)}</div>
               <button
-                class="hud-btn primary"
+                class="brass-btn primary"
                 data-buy-upgrade="lasso"
                 ${snap.gold < nextLasso.cost ? 'disabled' : ''}
               >
@@ -719,22 +939,22 @@ export class FrontierHud {
               </button>
             </div>
           `
-              : `<div class="trait-chip gold" style="margin-top:8px;">✓ MAX TIER EQUIPPED</div>`
+              : `<div class="trait-chip gold" style="margin-top:8px;">MAX TIER EQUIPPED</div>`
           }
         </div>
 
         <div class="train-card">
-          <div style="font-weight:700;color:var(--gold)">🔥 BOILER TUNING (TIER ${snap.boilerTier}/3)</div>
+          <div class="serif" style="font-weight:900;color:var(--brass-bright)">BOILER TUNING · TIER ${snap.boilerTier}/3</div>
           <div style="font-size:15px;font-weight:700;">${escapeHtml(curBoiler.name)}</div>
-          <div style="font-size:12px;color:var(--muted);">${escapeHtml(curBoiler.description)}</div>
+          <div style="font-size:12px;color:var(--parchment-dim);">${escapeHtml(curBoiler.description)}</div>
           ${
             nextBoiler
               ? `
-            <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border-soft);">
-              <div style="font-size:12px;color:#ffe388;font-weight:700;">NEXT: ${escapeHtml(nextBoiler.name)} ($${nextBoiler.cost})</div>
-              <div style="font-size:12px;color:var(--muted);margin:4px 0 8px;">${escapeHtml(nextBoiler.description)}</div>
+            <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--brass-soft);">
+              <div style="font-size:12px;color:var(--brass-bright);font-weight:700;">NEXT: ${escapeHtml(nextBoiler.name)} ($${nextBoiler.cost})</div>
+              <div style="font-size:12px;color:var(--parchment-dim);margin:4px 0 8px;">${escapeHtml(nextBoiler.description)}</div>
               <button
-                class="hud-btn primary"
+                class="brass-btn primary"
                 data-buy-upgrade="boiler"
                 ${snap.gold < nextBoiler.cost ? 'disabled' : ''}
               >
@@ -742,7 +962,7 @@ export class FrontierHud {
               </button>
             </div>
           `
-              : `<div class="trait-chip gold" style="margin-top:8px;">✓ MAX TIER EQUIPPED</div>`
+              : `<div class="trait-chip gold" style="margin-top:8px;">MAX TIER EQUIPPED</div>`
           }
         </div>
       </div>
@@ -752,11 +972,11 @@ export class FrontierHud {
   private renderMultiplayerTab(snap: HudSnapshot): string {
     const inviteUrl = `${window.location.origin}${window.location.pathname}?room=${encodeURIComponent(snap.roomId)}`;
     return `
-      <div style="font-size:13.5px;color:var(--muted);">
-        Invite up to <strong>12 real players</strong> to rope Giant Leviathans together! When playing solo or on GitHub Pages, press <span class="kbd">P</span> near a Giant to rally AI Cowboy Wranglers to backfill all remaining slots.
+      <div style="font-size:13.5px;color:var(--parchment-dim);">
+        Ride Redrock Valley with up to <strong>12 wranglers</strong> to bring down Iron Leviathan together, or press <span class="kbd">P</span> solo to rally AI cowboys.
       </div>
       <div class="train-card">
-        <div style="font-weight:700;color:var(--gold)">
+        <div class="serif" style="font-weight:900;color:var(--brass-bright)">
           STATUS: ${snap.netStatus.toUpperCase()} · ROOM ${escapeHtml(snap.roomId)} · ${snap.playerCount} ONLINE
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
@@ -769,10 +989,10 @@ export class FrontierHud {
             value="${escapeHtml(this.roomInput || snap.roomId)}"
             placeholder="Room Code (e.g. FRONTIER1)"
           />
-          <button class="hud-btn primary" data-action="join-room">Switch Room</button>
-          <button class="hud-btn" data-action="copy-invite">📋 Copy Invite URL</button>
+          <button class="brass-btn primary" data-action="join-room">Switch Room</button>
+          <button class="brass-btn" data-action="copy-invite">Copy Invite Link</button>
         </div>
-        <div style="font-size:12px;color:var(--sky);word-break:break-all;margin-top:4px;">${escapeHtml(inviteUrl)}</div>
+        <div style="font-size:12px;color:var(--turquoise);word-break:break-all;margin-top:4px;">${escapeHtml(inviteUrl)}</div>
       </div>
     `;
   }
@@ -784,7 +1004,7 @@ function statRow(label: string, val: number, max: number): string {
     <div class="stat-mini">
       <span>${label}</span>
       <div class="stat-bar-bg"><div class="stat-bar-fg" style="width:${pct}%"></div></div>
-      <span style="text-align:right;color:#fff;font-weight:700">${val}</span>
+      <span style="text-align:right;color:var(--parchment);font-weight:700">${val}</span>
     </div>
   `;
 }

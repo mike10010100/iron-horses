@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 
-type ParticleKind = 'steam' | 'splash' | 'dust' | 'heart' | 'spark' | 'surge';
+type ParticleKind = 'steam' | 'splash' | 'dust' | 'heart' | 'spark' | 'surge' | 'wood';
 
 interface SolidParticle {
   active: boolean;
-  kind: 'splash' | 'heart' | 'spark';
+  kind: 'splash' | 'heart' | 'spark' | 'wood';
   x: number;
   y: number;
   z: number;
@@ -52,17 +52,20 @@ function createCumulusPuffTexture(): THREE.CanvasTexture {
   ctx.clearRect(0, 0, 128, 128);
 
   const lobes: [number, number, number, number][] = [
-    [64, 64, 52, 0.92],
-    [46, 54, 34, 0.65],
-    [82, 52, 34, 0.62],
-    [52, 78, 32, 0.52],
-    [78, 76, 32, 0.5],
-    [64, 42, 30, 0.58],
+    [64, 66, 46, 0.85],
+    [40, 56, 36, 0.68],
+    [88, 54, 34, 0.66],
+    [48, 82, 30, 0.54],
+    [82, 80, 32, 0.52],
+    [62, 38, 32, 0.62],
+    [32, 74, 24, 0.42],
+    [96, 68, 22, 0.4],
   ];
   for (const [cx, cy, r, a] of lobes) {
-    const grad = ctx.createRadialGradient(cx, cy, r * 0.08, cx, cy, r);
+    const grad = ctx.createRadialGradient(cx, cy, r * 0.12, cx, cy, r);
     grad.addColorStop(0, `rgba(255, 255, 255, ${a})`);
-    grad.addColorStop(0.55, `rgba(255, 255, 255, ${a * 0.55})`);
+    grad.addColorStop(0.5, `rgba(255, 255, 255, ${a * 0.62})`);
+    grad.addColorStop(0.82, `rgba(255, 255, 255, ${a * 0.18})`);
     grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
@@ -229,9 +232,9 @@ export class ParticleSystem {
           vec3 sunL = normalize(vec3(0.45, 0.78, 0.42));
           float ndl = dot(N, sunL) * 0.5 + 0.5;
 
-          vec3 shadowTint = vec3(0.54, 0.58, 0.68);
-          vec3 litTint = vec3(0.96, 0.92, 0.84);
-          vec3 shaded = clamp(vColor * mix(shadowTint, litTint, smoothstep(0.18, 0.88, ndl)), vec3(0.0), vec3(2.0));
+          vec3 shadowTint = vec3(0.56, 0.57, 0.72); // Painterly cool lavender-slate puff shadow belly!
+          vec3 litTint = vec3(1.02, 0.95, 0.85);    // Warm sunlit cream-gold crown!
+          vec3 shaded = clamp(vColor * mix(shadowTint, litTint, smoothstep(0.22, 0.82, ndl)), vec3(0.0), vec3(2.0));
 
           gl_FragColor = vec4(shaded, alpha);
           #include <tonemapping_fragment>
@@ -289,11 +292,12 @@ export class ParticleSystem {
         p.baseB = 0.3;
       } else {
         p.maxAge = 1.15 + Math.random() * 0.5;
-        p.startSize = 2.1 * scale;
-        p.endSize = 7.0 * scale;
-        p.baseR = 0.82;
-        p.baseG = 0.67;
-        p.baseB = 0.46;
+        p.startSize = 2.3 * scale;
+        p.endSize = 7.8 * scale;
+        // Warm terracotta-ochre trail dust matching Redrock Valley earth!
+        p.baseR = 0.86;
+        p.baseG = 0.62;
+        p.baseB = 0.42;
       }
       return;
     }
@@ -314,17 +318,22 @@ export class ParticleSystem {
       s.maxAge = 0.65 + Math.random() * 0.35;
       s.startScale = 0.38 * scale;
       s.endScale = 1.15 * scale;
-      s.color.set('#d8f2ff');
+      s.color.set('#d8f6ff');
     } else if (kind === 'heart') {
       s.maxAge = 1.7 + Math.random() * 0.5;
       s.startScale = 0.5 * scale;
       s.endScale = 1.4 * scale;
       s.color.set('#ff5c8a');
+    } else if (kind === 'wood') {
+      s.maxAge = 0.85 + Math.random() * 0.35;
+      s.startScale = 0.46 * scale;
+      s.endScale = 0.32 * scale;
+      s.color.set(Math.random() > 0.4 ? '#a66e3d' : '#734724');
     } else {
       s.maxAge = 0.48 + Math.random() * 0.25;
-      s.startScale = 0.34 * scale;
+      s.startScale = 0.36 * scale;
       s.endScale = 0.06 * scale;
-      s.color.set('#ffce4d');
+      s.color.set('#ffd24d');
     }
   }
 
