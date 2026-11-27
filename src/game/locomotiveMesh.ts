@@ -263,8 +263,8 @@ export function createLocomotiveVisual(
       void main() {
         vUv = uv;
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        vViewNorm = normalize(normalMatrix * normal);
-        vViewDir = normalize(-mvPos.xyz);
+        vViewNorm = normalMatrix * normal;
+        vViewDir = -mvPos.xyz;
         gl_Position = projectionMatrix * mvPos;
       }
     `,
@@ -274,11 +274,16 @@ export function createLocomotiveVisual(
       varying vec3 vViewNorm;
       varying vec3 vViewDir;
       void main() {
-        // vUv.y = 1.0 at lamp apex, 0.0 at open far end -> soft exponential axial fade
-        float axial = smoothstep(0.0, 0.92, vUv.y) * pow(vUv.y, 1.65);
-        // Soft fresnel edge feathering so cone silhouettes vanish completely
-        float edge = pow(abs(dot(normalize(vViewNorm), normalize(vViewDir))), 1.75);
-        float alpha = axial * edge * 0.24;
+        // Pure algebraic NaN-proof falloff (zero pow() on zero/negative bases, guarded normal lengths)
+        float t = clamp(vUv.y, 0.0, 1.0);
+        float axial = smoothstep(0.0, 0.9, t) * t * t;
+        float nLen = length(vViewNorm);
+        float vLen = length(vViewDir);
+        float ndotv = (nLen > 0.0001 && vLen > 0.0001)
+          ? clamp(abs(dot(vViewNorm / nLen, vViewDir / vLen)), 0.0, 1.0)
+          : 0.0;
+        float edge = ndotv * ndotv;
+        float alpha = clamp(axial * edge * 0.20, 0.0, 0.25);
         gl_FragColor = vec4(uColor, alpha);
       }
     `,

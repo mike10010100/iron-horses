@@ -7,6 +7,44 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import type { QualityPreset } from './quality';
 
 /**
+ * IEEE-754 NaN / Infinity / FP16 Firefly Sanitizer Pass:
+ * Runs immediately before UnrealBloomPass so NO invalid pixel from any hardware GPU shader
+ * can ever propagate through the 5-level Gaussian bloom mip pyramid into black boxes!
+ */
+const HdrSanitizeShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    varying vec2 vUv;
+
+    float safeChannel(float x) {
+      // For NaN, both comparisons evaluate false -> safely returns 0.0 on all WebGL1/WebGL2 GPUs!
+      if (x >= 0.0 && x < 16.0) return x;
+      return (x >= 16.0 && x < 65000.0) ? 16.0 : 0.0;
+    }
+
+    void main() {
+      vec4 tex = texture2D(tDiffuse, vUv);
+      gl_FragColor = vec4(
+        safeChannel(tex.r),
+        safeChannel(tex.g),
+        safeChannel(tex.b),
+        clamp(tex.a, 0.0, 1.0)
+      );
+    }
+  `,
+};
+
+/**
  * Custom Western Cinematic Color-Grading Shader Pass:
  * - Warm golden-hour highlight split-toning & cool slate-blue desert shadows
  * - Filmic contrast S-curve + crisp vibrance
@@ -90,12 +128,13 @@ export function createPostPipeline(
     const h = window.innerHeight;
     rt = new THREE.WebGLRenderTarget(w, h, {
       type: THREE.HalfFloatType,
-      samples: renderer.capabilities.isWebGL2 && activeQuality.tier === 'ultra' ? 4 : 0,
+      samples: 0,
     });
     composer = new EffectComposer(renderer, rt);
     composer.addPass(new RenderPass(scene, camera));
+    composer.addPass(new ShaderPass(HdrSanitizeShader));
 
-    bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.26, 0.48, 0.9);
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.24, 0.45, 0.92);
     bloomPass.enabled = activeQuality.enableBloom;
     composer.addPass(bloomPass);
 

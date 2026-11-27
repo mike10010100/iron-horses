@@ -224,16 +224,18 @@ export class ParticleSystem {
 
           // Simulated 3D cumulus puff self-shadowing (warm golden sunlit crown + cool slate belly!)
           vec2 sp = (gl_PointCoord - 0.5) * 2.0;
-          float zNorm = sqrt(max(0.0, 1.0 - dot(sp, sp)));
+          float zNorm = sqrt(max(0.0001, 1.0 - dot(sp, sp)));
           vec3 N = normalize(vec3(sp.x, -sp.y, zNorm));
           vec3 sunL = normalize(vec3(0.45, 0.78, 0.42));
           float ndl = dot(N, sunL) * 0.5 + 0.5;
 
-          vec3 shadowTint = vec3(0.72, 0.76, 0.84);
-          vec3 litTint = vec3(1.04, 1.01, 0.95);
-          vec3 shaded = vColor * mix(shadowTint, litTint, smoothstep(0.18, 0.88, ndl));
+          vec3 shadowTint = vec3(0.54, 0.58, 0.68);
+          vec3 litTint = vec3(0.96, 0.92, 0.84);
+          vec3 shaded = clamp(vColor * mix(shadowTint, litTint, smoothstep(0.18, 0.88, ndl)), vec3(0.0), vec3(2.0));
 
           gl_FragColor = vec4(shaded, alpha);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
         }
       `,
       transparent: true,

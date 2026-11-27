@@ -117,7 +117,7 @@ export function buildFrontierEnvironment(
        float hGrad = clamp(direction.y, 0.0, 1.0);
        vec3 horizonGold = mix(balancedSky * vec3(1.22, 1.0, 0.80), vec3(0.76, 0.62, 0.44), 0.28);
        vec3 zenithBlue  = mix(balancedSky * vec3(0.58, 0.90, 1.38), vec3(0.11, 0.34, 0.72), 0.42);
-       balancedSky = mix(horizonGold, zenithBlue, smoothstep(0.015, 0.26, hGrad));
+       balancedSky = clamp(mix(horizonGold, zenithBlue, smoothstep(0.015, 0.26, hGrad)), vec3(0.0), vec3(8.0));
        gl_FragColor = vec4( balancedSky, 1.0 );`,
     );
     s.material.needsUpdate = true;
@@ -170,7 +170,7 @@ export function buildFrontierEnvironment(
             vec3 col = y < 0.0
               ? mix(horizon, ground, smoothstep(0.0, -0.35, y))
               : mix(horizon, zenith, smoothstep(0.0, 0.55, y));
-            float sunDot = max(0.0, dot(normalize(vDir), uSunDir));
+            float sunDot = clamp(dot(normalize(vDir), uSunDir), 0.0001, 1.0);
             col += vec3(1.0, 0.86, 0.62) * pow(sunDot, 24.0) * 1.4;
             gl_FragColor = vec4(col, 1.0);
           }

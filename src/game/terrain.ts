@@ -359,7 +359,8 @@ export function createTerrainMesh(segments = 190): THREE.Mesh {
            float warp = tNoise(wp.xz * 0.05) * 2.8;
            float strataCoord = wp.y * 0.68 + warp;
            float bandLarge = sin(strataCoord * 2.2) * 0.5 + 0.5;
-           float bandSharp = pow(sin(strataCoord * 5.6 + fineGrain * 0.7) * 0.5 + 0.5, 2.2);
+           float bandSharpBase = clamp(sin(strataCoord * 5.6 + fineGrain * 0.7) * 0.5 + 0.5, 0.0001, 1.0);
+           float bandSharp = bandSharpBase * bandSharpBase;
            float vertCrack = smoothstep(0.62, 0.88, tNoise(vec2((wp.x + wp.z) * 0.32, wp.y * 0.08)));
 
            vec3 rockLight = vec3(0.84, 0.48, 0.29);
