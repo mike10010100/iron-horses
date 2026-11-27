@@ -423,7 +423,7 @@ export class FrontierHud {
 
     this.elNetDot.className = `net-dot ${snap.netStatus}`;
     this.elNetText.textContent =
-      snap.netStatus === 'connected' ? `ROOM ${snap.roomId} (${snap.playerCount}/12)` : 'SOLO + POSSE';
+      snap.netStatus === 'connected' ? `${snap.roomId} (${snap.playerCount}/12)` : 'SOLO';
     this.elStableCount.textContent = `Stable (${snap.stable.length})`;
     this.elCamBtn.textContent = `🎥 ${snap.cameraMode.toUpperCase()}`;
     this.elMuteBtn.textContent = snap.muted ? '🔇' : '🔊';

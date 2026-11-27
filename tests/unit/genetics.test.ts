@@ -33,7 +33,8 @@ describe('locomotive genetics', () => {
     expect(climber.stats.cliffGrip).toBeGreaterThanOrEqual(85);
     expect(streamliner.hasStreamlineCowl).toBe(true);
     expect(streamliner.stats.topSpeed).toBeGreaterThan(classic.stats.topSpeed);
-    expect(giant.scale).toBeGreaterThanOrEqual(2.4);
+    expect(giant.scale).toBeGreaterThanOrEqual(1.65);
+    expect(giant.scale).toBeLessThanOrEqual(1.95);
     expect(giant.stats.power).toBeGreaterThanOrEqual(92);
   });
 
@@ -56,9 +57,10 @@ describe('locomotive genetics', () => {
       expect(child.primaryColor).toMatch(HEX_RE);
       expect(child.secondaryColor).toMatch(HEX_RE);
       expect(child.wheelColor).toMatch(HEX_RE);
+      expect(child.scale).toBeLessThanOrEqual(1.55);
 
-      expect(child.stats.topSpeed).toBeGreaterThanOrEqual(16);
-      expect(child.stats.topSpeed).toBeLessThanOrEqual(44);
+      expect(child.stats.topSpeed).toBeGreaterThanOrEqual(18);
+      expect(child.stats.topSpeed).toBeLessThanOrEqual(46);
       expect(child.stats.power).toBeGreaterThanOrEqual(25);
       expect(child.stats.power).toBeLessThanOrEqual(100);
       expect(child.stats.cliffGrip).toBeGreaterThanOrEqual(15);

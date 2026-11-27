@@ -23,15 +23,15 @@ describe('frontier terrain heightmap and biomes', () => {
     }
   });
 
-  it('builds tall terraced red-rock mesas with steep cliff faces (> 28 deg)', () => {
-    const summitH = getTerrainHeight(28, -162);
-    expect(summitH).toBeGreaterThan(25);
-    expect(getBiomeAt(28, -162)).toBe('mesa');
+  it('builds tall terraced Monument Valley red-rock mesas across a 1.5km frontier', () => {
+    const summitH = getTerrainHeight(70, -365);
+    expect(summitH).toBeGreaterThan(40);
+    expect(getBiomeAt(70, -365)).toBe('mesa');
 
-    // Scan south face of North Mesa from z=-100 to z=-150 to verify climbable steep slope exists
+    // Scan south cliff face of North Mesa from z=-220 to z=-350 to verify steep climbable terraces exist
     let maxSlope = 0;
-    for (let z = -100; z >= -150; z -= 2) {
-      maxSlope = Math.max(maxSlope, getTerrainSlopeDeg(28, z));
+    for (let z = -220; z >= -350; z -= 3) {
+      maxSlope = Math.max(maxSlope, getTerrainSlopeDeg(70, z));
     }
     expect(maxSlope).toBeGreaterThan(32);
   });

@@ -12,6 +12,7 @@ import {
 } from '../../shared/upgrades';
 import { SteamAudioEngine } from './audio';
 import { type CowboyVisual, createCowboyVisual } from './cowboyMesh';
+import { buildFrontierEnvironment, type EnvironmentHandles } from './environment';
 import { createLocomotiveVisual, type LocomotiveVisual } from './locomotiveMesh';
 import { FrontierNetClient } from './netClient';
 import { ParticleSystem } from './particles';
@@ -27,6 +28,7 @@ import {
   WATER_LEVEL,
   WORLD_HALF_SIZE,
 } from './terrain';
+import { createProceduralTextures, type ProceduralTexturePack } from './textures';
 import { type AnimatedWorldHandles, populateWorldProps } from './worldProps';
 
 export type CameraMode = 'auto' | 'topdown' | 'follow' | 'cinematic';
@@ -198,6 +200,10 @@ export class IronHorsesEngine {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
+  private sunLight: THREE.DirectionalLight;
+  private sunOffset = new THREE.Vector3(115, 130, 82);
+  private textures: ProceduralTexturePack;
+  private env: EnvironmentHandles;
   private worldProps: AnimatedWorldHandles;
   private particles: ParticleSystem;
   public audio: SteamAudioEngine;
@@ -276,9 +282,10 @@ export class IronHorsesEngine {
 
   // Camera
   private cameraMode: CameraMode = 'auto';
+  private preRaceCameraMode: CameraMode = 'auto';
   private cameraZoom = 1.0;
-  private camPos = new THREE.Vector3(0, 32, 56);
-  private camLook = new THREE.Vector3(0, 2, 20);
+  private camPos = new THREE.Vector3(0, 32, 72);
+  private camLook = new THREE.Vector3(0, 2, 40);
 
   // Input
   private keys = new Set<string>();
@@ -325,31 +332,36 @@ export class IronHorsesEngine {
     this.renderer.toneMappingExposure = 1.08;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#8ec5e8');
-    this.scene.fog = new THREE.FogExp2('#c9d8dc', 0.0021);
+    this.scene.fog = new THREE.FogExp2('#dfcfba', 0.00072);
 
-    this.camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.5, 950);
+    this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.5, 2600);
 
-    const hemi = new THREE.HemisphereLight('#d6eeff', '#877647', 0.92);
+    const hemi = new THREE.HemisphereLight('#c8e4ff', '#8f7549', 0.85);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight('#fff2d6', 2.25);
-    sun.position.set(110, 145, 75);
+    const sun = new THREE.DirectionalLight('#fff0d2', 2.45);
+    sun.position.copy(this.sunOffset);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.near = 20;
-    sun.shadow.camera.far = 480;
-    const d = 175;
+    sun.shadow.camera.near = 15;
+    sun.shadow.camera.far = 420;
+    const d = 125;
     sun.shadow.camera.left = -d;
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
     sun.shadow.camera.bottom = -d;
-    sun.shadow.bias = -0.0004;
+    sun.shadow.bias = -0.00045;
     this.scene.add(sun);
+    this.scene.add(sun.target);
+    this.sunLight = sun;
 
-    const terrain = createTerrainMesh();
+    this.textures = createProceduralTextures();
+    this.env = buildFrontierEnvironment(this.scene, this.renderer, this.sunOffset.clone().normalize());
+    this.textures.envMap = this.env.envMap;
+
+    const terrain = createTerrainMesh(this.textures);
     this.scene.add(terrain);
-    this.worldProps = populateWorldProps(this.scene);
+    this.worldProps = populateWorldProps(this.scene, this.textures);
     this.particles = new ParticleSystem(this.scene);
     this.audio = new SteamAudioEngine();
 
@@ -472,7 +484,7 @@ export class IronHorsesEngine {
       this.scene.remove(this.mountVisual.root);
     }
     const genome = this.stable[this.activeMountIndex] ?? createStarterBluey();
-    this.mountVisual = createLocomotiveVisual(genome);
+    this.mountVisual = createLocomotiveVisual(genome, this.textures);
     this.mountY = getTerrainHeight(this.mountX, this.mountZ);
     this.mountVisual.root.position.set(this.mountX, this.mountY, this.mountZ);
     this.mountVisual.root.rotation.y = this.mountYaw;
@@ -480,48 +492,54 @@ export class IronHorsesEngine {
   }
 
   private spawnInitialEcology(): void {
+    // 1. Starter Prairie Herd near Spawn + Second Roving Prairie Herd across the expansive plains
     const prairieSpots: [number, number][] = [
-      [-6, 12],
-      [2, 8],
-      [10, 4],
-      [-14, 2],
-      [6, -12],
-      [-22, 18],
-      [26, 20],
+      [-10, 22],
+      [4, 16],
+      [16, 12],
+      [-20, 8],
+      [8, -8],
+      [-32, 26],
+      [38, 28],
+      [-78, -22],
+      [-62, -38],
     ];
     prairieSpots.forEach(([x, z], idx) => {
       this.spawnWildTrain('classic', x, z, `wild-classic-${idx}`);
     });
 
+    // 2. Mountain Cog Climbers scaling the steep south terraced face of the North Monument Valley Mesa!
     const cliffSpots: [number, number][] = [
-      [14, -128],
-      [28, -135],
-      [40, -124],
-      [22, -152],
-      [35, -144],
+      [38, -292],
+      [62, -304],
+      [84, -290],
+      [56, -328],
+      [94, -318],
     ];
     cliffSpots.forEach(([x, z], idx) => {
       this.spawnWildTrain('climber', x, z, `wild-climber-${idx}`);
     });
 
+    // 3. Fast Art Deco Streamliner Predator Pack hunting wild classic prey on the Eastern Savanna!
     const predSpots: [number, number][] = [
-      [118, -32],
-      [128, -22],
-      [110, -16],
-      [142, -38],
+      [295, -82],
+      [318, -68],
+      [282, -54],
+      [345, -88],
     ];
     predSpots.forEach(([x, z], idx) => {
       this.spawnWildTrain('streamliner', x, z, `wild-streamliner-${idx}`);
     });
-    this.spawnWildTrain('classic', 132, -8, 'wild-prey-0');
-    this.spawnWildTrain('classic', 148, 6, 'wild-prey-1');
+    this.spawnWildTrain('classic', 318, -36, 'wild-prey-0');
+    this.spawnWildTrain('classic', 355, -18, 'wild-prey-1');
 
+    // 4. Colossal Giant Leviathans wading in the Giant Basin & Southern River Lagoon!
     const g1 = createWildGenome('giant');
     g1.name = 'IRON LEVIATHAN';
     const g2 = createWildGenome('giant');
     g2.name = 'BIG BOY TITAN';
     this.spawnWildTrain('giant', LANDMARKS.giantBasin.x, LANDMARKS.giantBasin.z, 'giant-basin-1', g1);
-    this.spawnWildTrain('giant', -86, 62, 'giant-river-2', g2);
+    this.spawnWildTrain('giant', -232, 190, 'giant-river-2', g2);
   }
 
   private spawnWildTrain(
@@ -532,7 +550,7 @@ export class IronHorsesEngine {
     overrideGenome?: LocomotiveGenome,
   ): WildTrainEntity {
     const genome = overrideGenome ?? createWildGenome(breed);
-    const visual = createLocomotiveVisual(genome);
+    const visual = createLocomotiveVisual(genome, this.textures);
     const y = getTerrainHeight(x, z);
     const yaw = Math.random() * Math.PI * 2;
     visual.root.position.set(x, y, z);
@@ -803,10 +821,16 @@ export class IronHorsesEngine {
 
     let dest: { x: number; z: number; yaw: number; label: string; sub: string; autoMount?: boolean };
     if (key === 'prairie') {
-      dest = { x: 0, z: 24, yaw: Math.PI, label: 'SUNLIT PRAIRIE', sub: 'Lasso wild 4-4-0 steam herds!' };
+      dest = {
+        x: LANDMARKS.spawn.x,
+        z: LANDMARKS.spawn.z,
+        yaw: Math.PI,
+        label: 'SUNLIT PRAIRIE',
+        sub: 'Lasso wild 4-4-0 steam herds!',
+      };
     } else if (key === 'river') {
       dest = {
-        x: LANDMARKS.riverFord.x + 20,
+        x: LANDMARKS.riverFord.x + 34,
         z: LANDMARKS.riverFord.z,
         yaw: -Math.PI / 2,
         label: 'RED-ROCK RIVER FORD',
@@ -815,16 +839,19 @@ export class IronHorsesEngine {
       };
     } else if (key === 'cliffs') {
       dest = {
-        x: 24,
-        z: -102,
+        x: LANDMARKS.cliffMesa.x - 4,
+        z: LANDMARKS.cliffMesa.z + 105,
         yaw: Math.PI,
         label: 'MESA CLIFFS',
         sub: 'Tame a Cog Climber to reach rich Apex Coal Veins on the summit!',
       };
     } else if (key === 'giants') {
+      const liveGiant = this.wildTrains.find((w) => w.isGiant);
+      const gx = liveGiant ? liveGiant.x : LANDMARKS.giantBasin.x;
+      const gz = liveGiant ? liveGiant.z : LANDMARKS.giantBasin.z;
       dest = {
-        x: LANDMARKS.giantBasin.x + 26,
-        z: LANDMARKS.giantBasin.z + 18,
+        x: gx + 28,
+        z: gz + 22,
         yaw: -Math.PI * 0.72,
         label: 'GIANT LEVIATHAN BASIN',
         sub: 'Press [P] to rally a 12-Wrangler Posse & rope the Giant!',
@@ -841,7 +868,7 @@ export class IronHorsesEngine {
     } else {
       dest = {
         x: LANDMARKS.ranchCorral.x,
-        z: LANDMARKS.ranchCorral.z - 19,
+        z: LANDMARKS.ranchCorral.z - 26,
         yaw: 0,
         label: 'IRON HORSE RANCH',
         sub: 'Free Coal & Water refill · Breed Hybrids & Buy Gear [B]!',
@@ -982,7 +1009,7 @@ export class IronHorsesEngine {
   rallyPosseOnNearbyGiant(): void {
     const giant =
       (this.lassoTargetId && this.wildTrains.find((t) => t.id === this.lassoTargetId && t.isGiant)) ||
-      this.wildTrains.find((t) => t.isGiant && Math.hypot(t.x - this.playerX, t.z - this.playerZ) < 64);
+      this.wildTrains.find((t) => t.isGiant && Math.hypot(t.x - this.playerX, t.z - this.playerZ) < 110);
 
     if (!giant) {
       this.showToast('Get near a Giant Leviathan in the Giant Basin to rally a 12-Wrangler Posse!');
@@ -1135,11 +1162,11 @@ export class IronHorsesEngine {
   // ==================== COUNTY FAIR OVAL RACING ====================
 
   isNearFairgrounds(): boolean {
-    return Math.hypot(this.playerX - FAIR_OVAL.cx, this.playerZ - FAIR_OVAL.cz) < 88;
+    return Math.hypot(this.playerX - FAIR_OVAL.cx, this.playerZ - FAIR_OVAL.cz) < 118;
   }
 
   isNearCorral(): boolean {
-    return Math.hypot(this.playerX - LANDMARKS.ranchCorral.x, this.playerZ - LANDMARKS.ranchCorral.z) < 34;
+    return Math.hypot(this.playerX - LANDMARKS.ranchCorral.x, this.playerZ - LANDMARKS.ranchCorral.z) < 44;
   }
 
   startCountyFairRace(): void {
@@ -1224,8 +1251,8 @@ export class IronHorsesEngine {
       g.primaryColor = cfg.primary;
       g.secondaryColor = cfg.secondary;
       g.wheelColor = cfg.wheel;
-      g.scale = 1.02;
-      const visual = createLocomotiveVisual(g);
+      g.scale = 0.96;
+      const visual = createLocomotiveVisual(g, this.textures);
       const startAng = startAngle - 0.06 * (idx + 1);
       const rx = FAIR_OVAL.rx + cfg.lane;
       const rz = FAIR_OVAL.rz + cfg.lane;
@@ -1263,6 +1290,7 @@ export class IronHorsesEngine {
       prizeAwarded: 0,
     };
 
+    this.preRaceCameraMode = this.cameraMode;
     this.cameraMode = 'follow';
     this.audio.startGallopFanfare();
     this.showBanner('COUNTY FAIR DERBY', 'GET READY — 3 LAPS AROUND THE DIRT OVAL!', 3.0);
@@ -1272,6 +1300,7 @@ export class IronHorsesEngine {
     this.clearFairRacers();
     this.raceState.active = false;
     this.raceState.finished = false;
+    this.cameraMode = this.preRaceCameraMode;
     this.audio.stopFanfare();
   }
 
@@ -1301,13 +1330,13 @@ export class IronHorsesEngine {
     const cz = LANDMARKS.ranchCorral.z;
     const baseY = getTerrainHeight(cx, cz);
 
-    const visA = createLocomotiveVisual(parentA);
-    visA.root.position.set(cx - 8, baseY, cz + 3);
+    const visA = createLocomotiveVisual(parentA, this.textures);
+    visA.root.position.set(cx - 10, baseY, cz + 4);
     visA.root.rotation.y = Math.PI * 0.4;
     this.corralShowcase.add(visA.root);
 
-    const visB = createLocomotiveVisual(parentB);
-    visB.root.position.set(cx + 8, baseY, cz + 3);
+    const visB = createLocomotiveVisual(parentB, this.textures);
+    visB.root.position.set(cx + 10, baseY, cz + 4);
     visB.root.rotation.y = -Math.PI * 0.4;
     this.corralShowcase.add(visB.root);
 
@@ -1411,7 +1440,7 @@ export class IronHorsesEngine {
       if (p.mounted && p.mountedGenome) {
         if (entry.mountGenomeId !== p.mountedGenome.id) {
           if (entry.mountVisual) this.scene.remove(entry.mountVisual.root);
-          entry.mountVisual = createLocomotiveVisual(p.mountedGenome);
+          entry.mountVisual = createLocomotiveVisual(p.mountedGenome, this.textures);
           this.scene.add(entry.mountVisual.root);
           entry.mountGenomeId = p.mountedGenome.id;
         }
@@ -1614,12 +1643,32 @@ export class IronHorsesEngine {
   }
 
   private updateOnFootPlayer(dt: number): void {
-    let moveX = 0;
-    let moveZ = 0;
-    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveZ -= 1;
-    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveZ += 1;
-    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveX -= 1;
-    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveX += 1;
+    // Camera-relative screen-aligned WASD so W ALWAYS walks up-screen, S down, A left, D right
+    // regardless of camera angle or post-mount transitions!
+    let inputFwd = 0;
+    let inputRight = 0;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) inputFwd += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) inputFwd -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) inputRight += 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) inputRight -= 1;
+
+    const camDir = this.camera.getWorldDirection(this.tmpVecA);
+    let fwdX = camDir.x;
+    let fwdZ = camDir.z;
+    const fwdLen = Math.hypot(fwdX, fwdZ);
+    if (fwdLen > 0.001) {
+      fwdX /= fwdLen;
+      fwdZ /= fwdLen;
+    } else {
+      fwdX = 0;
+      fwdZ = -1;
+    }
+    // Right vector in XZ plane: camFwd × Up = (-fwdZ, 0, fwdX)
+    const rightX = -fwdZ;
+    const rightZ = fwdX;
+
+    let moveX = fwdX * inputFwd + rightX * inputRight;
+    let moveZ = fwdZ * inputFwd + rightZ * inputRight;
 
     // Handle comedic cowboy tumble knockback if clipped by a charging wild locomotive
     if (this.knockbackTimer > 0) {
@@ -2288,16 +2337,16 @@ export class IronHorsesEngine {
     const desiredLook = new THREE.Vector3(focusX, focusY + 1.8 * mountScale, focusZ);
 
     if (effectiveMode === 'topdown') {
-      const giantZoom = ropedGiant ? 1.75 : 1.0;
+      const giantZoom = ropedGiant ? 1.6 : 1.0;
       const z = this.cameraZoom * giantZoom;
-      desiredPos.set(focusX + 8 * z, focusY + 36 * z, focusZ + 28 * z);
+      desiredPos.set(focusX, focusY + 34 * z, focusZ + 26 * z);
     } else if (effectiveMode === 'cinematic') {
       const sideX = Math.cos(this.mountYaw) * (18 * mountScale * this.cameraZoom);
       const sideZ = -Math.sin(this.mountYaw) * (18 * mountScale * this.cameraZoom);
       desiredPos.set(focusX + sideX, focusY + 5.2 * mountScale, focusZ + sideZ);
     } else {
-      const backDist = (13 + mountScale * 10) * this.cameraZoom;
-      const height = (7.2 + mountScale * 5.2) * this.cameraZoom;
+      const backDist = (13 + mountScale * 9.5) * this.cameraZoom;
+      const height = (6.8 + mountScale * 4.8) * this.cameraZoom;
       desiredPos.set(
         focusX - Math.sin(this.mountYaw) * backDist,
         focusY + height,
@@ -2319,6 +2368,15 @@ export class IronHorsesEngine {
     this.camLook.lerp(desiredLook, Math.min(1, dt * 9.0));
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
+
+    // Keep shadow map frustum centered around active gameplay across the 1.5km frontier!
+    this.sunLight.target.position.set(focusX, focusY, focusZ);
+    this.sunLight.position.set(
+      focusX + this.sunOffset.x,
+      focusY + this.sunOffset.y,
+      focusZ + this.sunOffset.z,
+    );
+    this.env.update(this.elapsed, this.camera.position);
   }
 
   private alignEntityToTerrain(
@@ -2394,7 +2452,7 @@ export class IronHorsesEngine {
       : null;
     const nearbyGiant =
       (ropedTrain?.isGiant ? ropedTrain : null) ||
-      this.wildTrains.find((w) => w.isGiant && Math.hypot(w.x - px, w.z - pz) < 64) ||
+      this.wildTrains.find((w) => w.isGiant && Math.hypot(w.x - px, w.z - pz) < 110) ||
       null;
 
     const counts = { classic: 0, climber: 0, streamliner: 0, giant: 0 };
@@ -2493,6 +2551,14 @@ export class IronHorsesEngine {
           phase: w.rodeoPhase,
         })),
       getCoalVeins: () => this.worldProps.getAvailableCoalVeins(),
+      getCameraForwardXZ: () => {
+        const d = this.camera.getWorldDirection(new THREE.Vector3());
+        const l = Math.hypot(d.x, d.z) || 1;
+        return { x: d.x / l, z: d.z / l };
+      },
+      setCameraMode: (mode: CameraMode) => {
+        this.cameraMode = mode;
+      },
       moveNearWild: (breed: BreedId) => {
         const t = this.wildTrains.find((w) => w.genome.breed === breed);
         if (!t) return false;

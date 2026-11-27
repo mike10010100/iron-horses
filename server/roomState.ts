@@ -39,9 +39,9 @@ export function createInitialGiants(rng: () => number = Math.random): SyncedGian
     {
       id: 'giant-basin-1',
       name: g1.name,
-      x: -82,
+      x: -248,
       y: 0,
-      z: -68,
+      z: -205,
       yaw: 0.4,
       speed: 5.0,
       tameProgress: 0,
@@ -54,9 +54,9 @@ export function createInitialGiants(rng: () => number = Math.random): SyncedGian
     {
       id: 'giant-river-2',
       name: g2.name,
-      x: -86,
+      x: -232,
       y: 0,
-      z: 62,
+      z: 190,
       yaw: -1.1,
       speed: 4.8,
       tameProgress: 0,
@@ -217,11 +217,11 @@ export class RoomManager {
         g.activeWranglers = Math.min(12, humanPullers + maxAiPosse);
 
         const resistance = Math.max(0.12, 1 - (g.activeWranglers / g.requiredWranglers) * 0.88);
-        const homeX = g.id === 'giant-basin-1' ? -82 : -86;
-        const homeZ = g.id === 'giant-basin-1' ? -68 : 62;
+        const homeX = g.id === 'giant-basin-1' ? -248 : -232;
+        const homeZ = g.id === 'giant-basin-1' ? -205 : 190;
         const phase = this.tickNum * 0.012 + (g.id === 'giant-basin-1' ? 0 : 2.1);
-        const targetX = homeX + Math.cos(phase) * 28;
-        const targetZ = homeZ + Math.sin(phase * 0.85) * 22;
+        const targetX = homeX + Math.cos(phase) * 45;
+        const targetZ = homeZ + Math.sin(phase * 0.85) * 38;
         const dx = targetX - g.x;
         const dz = targetZ - g.z;
         const dist = Math.hypot(dx, dz) || 1;

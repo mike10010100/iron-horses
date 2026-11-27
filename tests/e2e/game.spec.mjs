@@ -139,7 +139,7 @@ async function main() {
     );
     results.push({ scenario: 'Rodeo surge/cool tug-of-war & tame wild 4-4-0', status: 'PASS' });
 
-    // 3. Coal & Water survival: drain boiler -> ford river to refill water -> harvest Coal Vein!
+    // 3. Coal & Water survival + Camera-Relative WASD regression check after mount/dismount!
     await page1.evaluate(() => {
       window.__IRON_HORSES__.selectMount(0);
       window.__IRON_HORSES__.drainBoilerForTest();
@@ -147,7 +147,7 @@ async function main() {
     await page1.click('[data-warp="river"]');
     await page1.keyboard.down('KeyW');
     let refilledWater = false;
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 28; i++) {
       await page1.waitForTimeout(180);
       const s = await page1.evaluate(() => window.__IRON_HORSES__.getSnapshot());
       if (s.inWater && s.boilerWater > 42) {
@@ -158,6 +158,36 @@ async function main() {
     }
     await page1.keyboard.up('KeyW');
     assert(refilledWater, 'Expected river crossing to automatically refill Boiler Water');
+
+    // Regression check: dismount while in angled follow camera -> KeyW MUST walk in camera-forward direction!
+    await page1.evaluate(() => window.__IRON_HORSES__.setCameraMode('follow'));
+    await page1.keyboard.press('KeyE'); // Dismount while facing West (-X)!
+    await page1.waitForTimeout(450);
+    const beforeWalk = await page1.evaluate(() => ({
+      mode: window.__IRON_HORSES__.getSnapshot().mode,
+      coords: window.__IRON_HORSES__.getSnapshot().coords,
+      camFwd: window.__IRON_HORSES__.getCameraForwardXZ(),
+    }));
+    assert(beforeWalk.mode === 'onfoot', `Expected onfoot after KeyE dismount, got ${beforeWalk.mode}`);
+    await page1.keyboard.down('KeyW');
+    await page1.waitForFunction(
+      (start) => {
+        const c = window.__IRON_HORSES__.getSnapshot().coords;
+        return Math.hypot(c.x - start.x, c.z - start.z) >= 2;
+      },
+      beforeWalk.coords,
+      { timeout: 6000, polling: 150 },
+    );
+    await page1.keyboard.up('KeyW');
+    const afterWalk = await page1.evaluate(() => window.__IRON_HORSES__.getSnapshot().coords);
+    const moveDx = afterWalk.x - beforeWalk.coords.x;
+    const moveDz = afterWalk.z - beforeWalk.coords.z;
+    const moveLen = Math.hypot(moveDx, moveDz);
+    assert(moveLen >= 2, `Expected cowboy to walk when holding W, moved ${moveLen}`);
+    const dot = (moveDx / moveLen) * beforeWalk.camFwd.x + (moveDz / moveLen) * beforeWalk.camFwd.z;
+    assert(dot > 0.85, `Expected camera-relative W movement (dot > 0.85), got dot=${dot.toFixed(2)}`);
+    await page1.evaluate(() => window.__IRON_HORSES__.setCameraMode('auto'));
+    results.push({ scenario: 'Camera-relative WASD after mount/dismount (angled cam)', status: 'PASS' });
 
     const beforeCoal = await page1.evaluate(() => window.__IRON_HORSES__.getSnapshot());
     await page1.evaluate(() => window.__IRON_HORSES__.moveToCoalVein(true)); // Summit Apex Coal Vein!
