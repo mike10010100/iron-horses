@@ -1,0 +1,28 @@
+{
+  "name": "iron-horses",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A Wild West survival game where horses are locomotives — lasso wild steam trains, climb red-rock cliffs, hunt giants with 12 wranglers, race at the county fair, and cross-breed hybrids.",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k -n web,ws -c cyan,yellow \"vite --host\" \"tsx watch server/index.ts\"",
+    "dev:client": "vite --host",
+    "dev:server": "tsx watch server/index.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "start": "tsx server/index.ts"
+  },
+  "dependencies": {
+    "three": "^0.174.0",
+    "ws": "^8.18.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "@types/three": "^0.174.0",
+    "@types/ws": "^8.18.0",
+    "concurrently": "^9.1.2",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.2"
+  }
+}
