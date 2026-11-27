@@ -8,7 +8,7 @@ const MAX_MARKS = 260;
  * Stamps subtle dual iron-wheel track marks behind moving locomotives on soil, prairie, and fairground dirt.
  */
 export class WheelTrackTrail {
-  private mesh: THREE.InstancedMesh;
+  public readonly mesh: THREE.InstancedMesh;
   private cursor = 0;
   private lastX = Number.POSITIVE_INFINITY;
   private lastZ = Number.POSITIVE_INFINITY;

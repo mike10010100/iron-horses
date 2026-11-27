@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { MaterialBatcher, mergeNormalizedGeometries } from './meshBatch';
 import {
   FAIR_OVAL,
   getFairOvalTrackDistance,
@@ -73,30 +75,85 @@ function createSignTexture(title: string, subtitle: string, bg: string, fg: stri
   ctx.strokeStyle = fg;
   ctx.lineWidth = 8;
   ctx.strokeRect(8, 8, canvas.width - 16, canvas.height - 16);
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(18, 18, canvas.width - 36, canvas.height - 36);
   ctx.fillStyle = fg;
-  ctx.font = 'bold 50px sans-serif';
+  ctx.font = 'bold 48px Georgia, serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(title, canvas.width / 2, 60);
-  ctx.font = 'bold 25px sans-serif';
+  ctx.font = 'bold 24px sans-serif';
   ctx.fillText(subtitle, canvas.width / 2, 116);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
+/** Pitched gambrel Western barn roof profile via ExtrudeGeometry */
+function createGambrelRoofGeo(width: number, length: number, height: number): THREE.ExtrudeGeometry {
+  const hw = width * 0.5;
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw - 0.6, 0);
+  shape.lineTo(-hw * 0.64, height * 0.68);
+  shape.lineTo(0, height);
+  shape.lineTo(hw * 0.64, height * 0.68);
+  shape.lineTo(hw + 0.6, 0);
+  shape.lineTo(hw + 0.3, -0.22);
+  shape.lineTo(hw * 0.6, height * 0.62);
+  shape.lineTo(0, height - 0.25);
+  shape.lineTo(-hw * 0.6, height * 0.62);
+  shape.lineTo(-hw - 0.3, -0.22);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: length + 1.4,
+    bevelEnabled: true,
+    bevelThickness: 0.06,
+    bevelSize: 0.06,
+    bevelSegments: 2,
+  });
+  geo.translate(0, 0, -(length + 1.4) * 0.5);
+  return geo;
+}
+
+/** Sculpted Western Fair spectator silhouette (shouldered torso + head + cowboy hat — replaces plain pills!) */
+function createSpectatorGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const torso = new THREE.CylinderGeometry(0.24, 0.28, 0.78, 8);
+  torso.scale(1.15, 1.0, 0.72);
+  torso.translate(0, 0.39, 0);
+  parts.push(torso);
+
+  const head = new THREE.SphereGeometry(0.18, 8, 6);
+  head.translate(0, 0.96, 0);
+  parts.push(head);
+
+  const brim = new THREE.CylinderGeometry(0.36, 0.38, 0.04, 10);
+  brim.scale(0.95, 1, 1.15);
+  brim.translate(0, 1.09, 0);
+  parts.push(brim);
+
+  const crown = new THREE.CylinderGeometry(0.15, 0.19, 0.2, 8);
+  crown.translate(0, 1.19, 0);
+  parts.push(crown);
+
+  const merged = mergeNormalizedGeometries(parts);
+  for (const p of parts) p.dispose();
+  return merged;
+}
+
 export function populateWorldProps(
   scene: THREE.Scene,
   textures: ProceduralTexturePack,
 ): AnimatedWorldHandles {
-  // 1. Ranch & Cross-Breeding Corral (textured timber & red engine barn!)
+  // 1. Batched Western Ranch & Cross-Breeding Corral (Gambrel Barn + Banded Railroad Water Tower!)
   buildRanchCorral(scene, textures);
 
-  // 2. County Fairgrounds, Wide Dirt Oval, Striped Booth, Grandstands, Bunting & Ferris Wheel!
+  // 2. Batched County Fairgrounds (Dirt Oval, White Paddock, Trussed Grandstand, Canopy Ferris Wheel!)
   const { ferrisWheel, crowdMesh, crowdBaseTransforms } = buildCountyFairgrounds(scene, textures);
 
-  // 3. Sculpted 3D Western Sagebrush & Layered Smashable Sandstone Boulders!
-  //    (Prairie grass is rendered by the 30,000-blade GPU WindGrassField in grassField.ts)
+  // 3. Sculpted 3D Western Sagebrush & Stratified Sandstone Boulders!
   const { rocksMesh, rockRecords } = buildFoliageAndRocks(scene);
 
   // 4. Interactive Anthracite Coal Veins (Prairie seams + High-value Monument Valley Summit Veins!)
@@ -193,11 +250,9 @@ function buildCoalVeins(scene: THREE.Scene): CoalVeinNode[] {
     goldBonus: number;
     isSummitApex: boolean;
   }[] = [
-    // Prairie & Foothill Coal Seams across the 1.5km frontier
     { name: 'Prairie Coal Seam', x: 78, z: 58, coalAmount: 38, goldBonus: 25, isSummitApex: false },
     { name: 'Savanna Blackrock Seam', x: 265, z: -12, coalAmount: 40, goldBonus: 30, isSummitApex: false },
     { name: 'Riverbend Coal Outcrop', x: -135, z: -85, coalAmount: 38, goldBonus: 25, isSummitApex: false },
-    // Apex Monument Valley Summit Anthracite Veins (reachable with Cliff-Climbers & Cliff-Hybrids!)
     { name: 'North Mesa Apex Anthracite', x: 70, z: -365, coalAmount: 75, goldBonus: 95, isSummitApex: true },
     { name: 'West Butte Golden Coal', x: -445, z: -90, coalAmount: 80, goldBonus: 110, isSummitApex: true },
     {
@@ -219,14 +274,14 @@ function buildCoalVeins(scene: THREE.Scene): CoalVeinNode[] {
   const glowMat = new THREE.MeshStandardMaterial({
     color: '#ffd24a',
     emissive: '#ff9d1c',
-    emissiveIntensity: 1.25,
+    emissiveIntensity: 1.3,
     roughness: 0.2,
     metalness: 0.8,
   });
   const apexGlowMat = new THREE.MeshStandardMaterial({
     color: '#7ef3ff',
     emissive: '#22c2ff',
-    emissiveIntensity: 1.45,
+    emissiveIntensity: 1.5,
     roughness: 0.15,
     metalness: 0.85,
   });
@@ -237,14 +292,18 @@ function buildCoalVeins(scene: THREE.Scene): CoalVeinNode[] {
     const group = new THREE.Group();
     group.position.set(s.x, y, s.z);
 
+    const coalBatch = new MaterialBatcher();
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2;
-      const chunk = new THREE.Mesh(new THREE.DodecahedronGeometry(1.1 + (i % 2) * 0.4, 0), coalMat);
-      chunk.position.set(Math.cos(a) * 1.1, 0.75, Math.sin(a) * 1.1);
-      chunk.scale.set(1.0, 1.35, 0.9);
-      chunk.castShadow = true;
-      group.add(chunk);
+      const chunkGeo = new THREE.DodecahedronGeometry(1.1 + (i % 2) * 0.4, 0);
+      coalBatch.add(chunkGeo, coalMat, {
+        pos: [Math.cos(a) * 1.1, 0.75, Math.sin(a) * 1.1],
+        scale: [1.0, 1.35, 0.9],
+        castShadow: true,
+      });
+      chunkGeo.dispose();
     }
+    coalBatch.flushInto(group);
 
     const crystal = new THREE.Mesh(
       new THREE.OctahedronGeometry(s.isSummitApex ? 1.05 : 0.72, 0),
@@ -254,45 +313,41 @@ function buildCoalVeins(scene: THREE.Scene): CoalVeinNode[] {
     group.add(crystal);
 
     scene.add(group);
-    nodes.push({
-      ...s,
-      y,
-      available: true,
-      respawnTimer: 0,
-      group,
-      crystal,
-    });
+    nodes.push({ ...s, y, available: true, respawnTimer: 0, group, crystal });
   }
   return nodes;
 }
 
 function buildRanchCorral(scene: THREE.Scene, textures: ProceduralTexturePack): void {
   const group = new THREE.Group();
+  const batch = new MaterialBatcher();
   const cx = LANDMARKS.ranchCorral.x;
   const cz = LANDMARKS.ranchCorral.z;
   const baseY = getTerrainHeight(cx, cz);
 
   const woodMat = new THREE.MeshStandardMaterial({
-    color: '#8f6542',
+    color: '#8a603e',
     map: textures.woodPlank,
     normalMap: textures.woodNormal,
     normalScale: new THREE.Vector2(0.5, 0.5),
     roughness: 0.88,
   });
   const barnRedMat = new THREE.MeshStandardMaterial({
-    color: '#9e3528',
+    color: '#912e23',
     map: textures.woodPlank,
     normalMap: textures.woodNormal,
     normalScale: new THREE.Vector2(0.5, 0.5),
     roughness: 0.84,
   });
-  const roofMat = new THREE.MeshStandardMaterial({ color: '#4f3829', roughness: 0.9 });
-  const trimMat = new THREE.MeshStandardMaterial({ color: '#eee4d0', roughness: 0.8 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: '#473325', roughness: 0.9 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: '#ebe0cb', roughness: 0.82 });
+  const ironMat = new THREE.MeshStandardMaterial({ color: '#24272d', metalness: 0.75, roughness: 0.45 });
 
+  // Corral Timber Fence (ALL ~160 posts & rails batched into 1 draw call!)
   const halfW = 24;
   const halfD = 18;
-  const postGeo = new THREE.BoxGeometry(0.3, 1.9, 0.3);
-  const railGeo = new THREE.BoxGeometry(3.8, 0.14, 0.1);
+  const postGeo = new RoundedBoxGeometry(0.32, 1.96, 0.32, 2, 0.03);
+  const railGeo = new THREE.BoxGeometry(3.82, 0.14, 0.1);
 
   const addFenceSpan = (x1: number, z1: number, x2: number, z2: number) => {
     const dist = Math.hypot(x2 - x1, z2 - z1);
@@ -303,22 +358,18 @@ function buildRanchCorral(scene: THREE.Scene, textures: ProceduralTexturePack): 
       const px = x1 + (x2 - x1) * t;
       const pz = z1 + (z2 - z1) * t;
       const py = getTerrainHeight(px, pz);
-      const post = new THREE.Mesh(postGeo, woodMat);
-      post.position.set(px, py + 0.92, pz);
-      post.castShadow = true;
-      post.receiveShadow = true;
-      group.add(post);
+      batch.add(postGeo, woodMat, { pos: [px, py + 0.94, pz], castShadow: true, receiveShadow: true });
 
       if (i < steps) {
         const mx = px + (x2 - x1) / (steps * 2);
         const mz = pz + (z2 - z1) / (steps * 2);
         const my = getTerrainHeight(mx, mz);
         for (const ry of [0.68, 1.38]) {
-          const rail = new THREE.Mesh(railGeo, woodMat);
-          rail.position.set(mx, my + ry, mz);
-          rail.rotation.y = angle + Math.PI / 2;
-          rail.castShadow = true;
-          group.add(rail);
+          batch.add(railGeo, woodMat, {
+            pos: [mx, my + ry, mz],
+            rot: [0, angle + Math.PI / 2, 0],
+            castShadow: true,
+          });
         }
       }
     }
@@ -329,72 +380,130 @@ function buildRanchCorral(scene: THREE.Scene, textures: ProceduralTexturePack): 
   addFenceSpan(cx + halfW, cz - halfD, cx + halfW, cz + halfD);
   addFenceSpan(cx - halfW, cz - halfD, cx - 7, cz - halfD);
   addFenceSpan(cx + 7, cz - halfD, cx + halfW, cz - halfD);
+  postGeo.dispose();
+  railGeo.dispose();
 
-  // Grand Western Timber Ranch Archway
+  // Grand Western Timber Ranch Archway with diagonal knee-braces!
   const archX = cx;
   const archZ = cz - halfD;
   const archY = getTerrainHeight(archX, archZ);
+  const pillarGeo = new RoundedBoxGeometry(0.68, 7.8, 0.68, 2, 0.05);
+  const braceGeo = new THREE.BoxGeometry(0.32, 2.4, 0.32);
   for (const sx of [-7, 7]) {
-    const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.65, 7.6, 0.65), woodMat);
-    pillar.position.set(archX + sx, archY + 3.8, archZ);
-    pillar.castShadow = true;
-    group.add(pillar);
+    batch.add(pillarGeo, woodMat, { pos: [archX + sx, archY + 3.9, archZ], castShadow: true });
+    batch.add(braceGeo, woodMat, {
+      pos: [archX + sx - Math.sign(sx) * 0.9, archY + 6.4, archZ],
+      rot: [0, 0, Math.sign(sx) * 0.72],
+    });
   }
-  const crossbeam = new THREE.Mesh(new THREE.BoxGeometry(15.4, 0.6, 0.6), woodMat);
-  crossbeam.position.set(archX, archY + 7.4, archZ);
-  crossbeam.castShadow = true;
-  group.add(crossbeam);
+  pillarGeo.dispose();
+  braceGeo.dispose();
+
+  const crossbeam = new RoundedBoxGeometry(15.8, 0.64, 0.64, 2, 0.05);
+  batch.add(crossbeam, woodMat, { pos: [archX, archY + 7.5, archZ], castShadow: true });
+  crossbeam.dispose();
 
   const signTex = createSignTexture('IRON HORSE RANCH', 'FREE COAL/WATER · BREED [B]', '#4a2b18', '#f5d47a');
   const signMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(10.6, 2.6, 0.25),
+    new THREE.BoxGeometry(10.8, 2.65, 0.26),
     new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.72 }),
   );
-  signMesh.position.set(archX, archY + 8.5, archZ);
+  signMesh.position.set(archX, archY + 8.65, archZ);
   group.add(signMesh);
 
-  // Engine Roundhouse Barn
-  const barnX = cx - 32;
+  // Authentic Western Engine Roundhouse Gambrel Barn (with X-braced sliding doors & hayloft!)
+  const barnX = cx - 33;
   const barnZ = cz + 5;
   const barnY = getTerrainHeight(barnX, barnZ);
-  const barnBody = new THREE.Mesh(new THREE.BoxGeometry(12, 7.2, 16), barnRedMat);
-  barnBody.position.set(barnX, barnY + 3.6, barnZ);
-  barnBody.castShadow = true;
-  barnBody.receiveShadow = true;
-  group.add(barnBody);
 
-  const roof = new THREE.Mesh(new THREE.ConeGeometry(10.8, 4.2, 4), roofMat);
-  roof.position.set(barnX, barnY + 9.2, barnZ);
-  roof.rotation.y = Math.PI / 4;
-  roof.castShadow = true;
-  group.add(roof);
+  const barnBody = new RoundedBoxGeometry(13.2, 6.8, 17.5, 2, 0.08);
+  batch.add(barnBody, barnRedMat, {
+    pos: [barnX, barnY + 3.4, barnZ],
+    castShadow: true,
+    receiveShadow: true,
+  });
+  barnBody.dispose();
 
-  const barnDoor = new THREE.Mesh(new THREE.BoxGeometry(0.3, 5.2, 5.4), trimMat);
-  barnDoor.position.set(barnX + 6.02, barnY + 2.6, barnZ);
-  group.add(barnDoor);
+  const gambrelRoof = createGambrelRoofGeo(13.6, 17.8, 5.4);
+  batch.add(gambrelRoof, roofMat, { pos: [barnX, barnY + 6.65, barnZ], castShadow: true });
+  gambrelRoof.dispose();
 
-  // Classic Railroad Wooden Water Tower with spout
+  // White timber corner trim + X-braced double sliding engine doors + iron sliding rail!
+  const cornerTrim = new THREE.BoxGeometry(0.42, 6.9, 0.42);
+  for (const sx of [-6.55, 6.55]) {
+    for (const sz of [-8.7, 8.7]) {
+      batch.add(cornerTrim, trimMat, { pos: [barnX + sx, barnY + 3.45, barnZ + sz] });
+    }
+  }
+  cornerTrim.dispose();
+
+  const doorPanel = new RoundedBoxGeometry(0.28, 5.2, 5.6, 2, 0.04);
+  batch.add(doorPanel, barnRedMat, { pos: [barnX + 6.62, barnY + 2.6, barnZ] });
+  doorPanel.dispose();
+  const doorFrame = new THREE.BoxGeometry(0.32, 0.24, 5.8);
+  for (const dy of [0.15, 5.15]) {
+    batch.add(doorFrame, trimMat, { pos: [barnX + 6.66, barnY + dy, barnZ] });
+  }
+  doorFrame.dispose();
+  const doorRail = new THREE.BoxGeometry(0.18, 0.16, 10.6);
+  batch.add(doorRail, ironMat, { pos: [barnX + 6.8, barnY + 5.45, barnZ] });
+  doorRail.dispose();
+  const xBar = new THREE.BoxGeometry(0.34, 0.2, 6.6);
+  batch.add(xBar, trimMat, { pos: [barnX + 6.68, barnY + 2.65, barnZ], rot: [0.76, 0, 0] });
+  batch.add(xBar, trimMat, { pos: [barnX + 6.68, barnY + 2.65, barnZ], rot: [-0.76, 0, 0] });
+  xBar.dispose();
+
+  // Classic Banded Railroad Wooden Water Tower with X-bracing, iron hoops, ladder & hinged spout!
   const wtX = cx + 30;
   const wtZ = cz + 6;
   const wtY = getTerrainHeight(wtX, wtZ);
-  for (const [lx, lz] of [
-    [-1.6, -1.6],
-    [1.6, -1.6],
-    [-1.6, 1.6],
-    [1.6, 1.6],
-  ]) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.4, 6.8, 0.4), woodMat);
-    leg.position.set(wtX + lx!, wtY + 3.4, wtZ + lz!);
-    leg.castShadow = true;
-    group.add(leg);
+  const legGeo = new THREE.BoxGeometry(0.42, 7.0, 0.42);
+  const legCoords: [number, number][] = [
+    [-1.7, -1.7],
+    [1.7, -1.7],
+    [-1.7, 1.7],
+    [1.7, 1.7],
+  ];
+  for (const [lx, lz] of legCoords) {
+    batch.add(legGeo, woodMat, { pos: [wtX + lx, wtY + 3.5, wtZ + lz], castShadow: true });
   }
-  const tank = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 4.2, 16), woodMat);
-  tank.position.set(wtX, wtY + 8.6, wtZ);
-  tank.castShadow = true;
-  group.add(tank);
-  const tankRoof = new THREE.Mesh(new THREE.ConeGeometry(3.1, 2.0, 16), roofMat);
-  tankRoof.position.set(wtX, wtY + 11.6, wtZ);
-  group.add(tankRoof);
+  legGeo.dispose();
+
+  // Cross-bracing beams between water tower trestle legs
+  const braceH = new THREE.BoxGeometry(3.6, 0.24, 0.24);
+  for (const by of [2.4, 5.2]) {
+    batch.add(braceH, woodMat, { pos: [wtX, wtY + by, wtZ - 1.7] });
+    batch.add(braceH, woodMat, { pos: [wtX, wtY + by, wtZ + 1.7] });
+    batch.add(braceH, woodMat, { pos: [wtX - 1.7, wtY + by, wtZ], rot: [0, Math.PI / 2, 0] });
+    batch.add(braceH, woodMat, { pos: [wtX + 1.7, wtY + by, wtZ], rot: [0, Math.PI / 2, 0] });
+  }
+  braceH.dispose();
+
+  // Wooden stave water tank + 5 wrought-iron tension hoops + conical roof + iron locomotive water spout!
+  const tankGeo = new THREE.CylinderGeometry(2.75, 2.8, 4.4, 20);
+  batch.add(tankGeo, woodMat, { pos: [wtX, wtY + 8.9, wtZ], castShadow: true });
+  tankGeo.dispose();
+
+  const hoopGeo = new THREE.TorusGeometry(2.8, 0.055, 6, 22);
+  for (const hy of [7.1, 7.8, 8.6, 9.5, 10.5]) {
+    batch.add(hoopGeo, ironMat, { pos: [wtX, wtY + hy, wtZ], rot: [Math.PI / 2, 0, 0] });
+  }
+  hoopGeo.dispose();
+
+  const tankRoof = new THREE.ConeGeometry(3.3, 2.2, 20);
+  batch.add(tankRoof, roofMat, { pos: [wtX, wtY + 12.15, wtZ], castShadow: true });
+  tankRoof.dispose();
+
+  // Hinged tapered iron water delivery spout pointing toward corral!
+  const spoutGeo = new THREE.CylinderGeometry(0.24, 0.42, 3.6, 10);
+  batch.add(spoutGeo, ironMat, {
+    pos: [wtX - 3.6, wtY + 7.2, wtZ],
+    rot: [0, 0, Math.PI * 0.36],
+    castShadow: true,
+  });
+  spoutGeo.dispose();
+
+  batch.flushInto(group);
 
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(5.5, 6.2, 36),
@@ -421,28 +530,34 @@ function buildCountyFairgrounds(
   crowdBaseTransforms: { x: number; y: number; z: number; phase: number; scaleY: number }[];
 } {
   const group = new THREE.Group();
+  const staticBatch = new MaterialBatcher();
   const cx = FAIR_OVAL.cx;
   const cz = FAIR_OVAL.cz;
   const baseY = getTerrainHeight(cx, cz);
 
   const whiteFenceMat = new THREE.MeshStandardMaterial({
-    color: '#f2eee4',
+    color: '#efeae0',
     map: textures.woodPlank,
     normalMap: textures.woodNormal,
     normalScale: new THREE.Vector2(0.35, 0.35),
     roughness: 0.78,
   });
-  const redRoofMat = new THREE.MeshStandardMaterial({ color: '#c43a2e', roughness: 0.72 });
+  const redRoofMat = new THREE.MeshStandardMaterial({ color: '#b53429', roughness: 0.7 });
   const woodMat = new THREE.MeshStandardMaterial({
-    color: '#9c7852',
+    color: '#96724d',
     map: textures.woodPlank,
     normalMap: textures.woodNormal,
     normalScale: new THREE.Vector2(0.45, 0.45),
     roughness: 0.86,
   });
-  const steelMat = new THREE.MeshStandardMaterial({ color: '#dfe4eb', metalness: 0.55, roughness: 0.35 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: '#d4dce6', metalness: 0.65, roughness: 0.32 });
+  const bulbGlowMat = new THREE.MeshStandardMaterial({
+    color: '#fff4c4',
+    emissive: '#ffcf66',
+    emissiveIntensity: 2.0,
+  });
 
-  // Inner & Outer White Racetrack Fences
+  // Inner & Outer White Racetrack Fences — ALL 432 pieces batched into 1 SINGLE DRAW CALL!
   const postGeo = new THREE.BoxGeometry(0.26, 1.55, 0.26);
   for (const offset of [-FAIR_OVAL.halfWidth - 0.9, FAIR_OVAL.halfWidth + 0.9]) {
     const segs = 72;
@@ -459,22 +574,21 @@ function buildCountyFairgrounds(
       const z1 = cz + Math.sin(a1) * rz;
       const y0 = getTerrainHeight(x0, z0);
 
-      const post = new THREE.Mesh(postGeo, whiteFenceMat);
-      post.position.set(x0, y0 + 0.78, z0);
-      post.castShadow = true;
-      group.add(post);
+      staticBatch.add(postGeo, whiteFenceMat, { pos: [x0, y0 + 0.78, z0], castShadow: true });
 
       const len = Math.hypot(x1 - x0, z1 - z0);
       const ang = Math.atan2(x1 - x0, z1 - z0);
       const railGeo = new THREE.BoxGeometry(0.11, 0.14, len);
       for (const ry of [0.55, 1.18]) {
-        const rail = new THREE.Mesh(railGeo, whiteFenceMat);
-        rail.position.set((x0 + x1) * 0.5, y0 + ry, (z0 + z1) * 0.5);
-        rail.rotation.y = ang;
-        group.add(rail);
+        staticBatch.add(railGeo, whiteFenceMat, {
+          pos: [(x0 + x1) * 0.5, y0 + ry, (z0 + z1) * 0.5],
+          rot: [0, ang, 0],
+        });
       }
+      railGeo.dispose();
     }
   }
+  postGeo.dispose();
 
   // Start / Finish Checkered Strip & Gantry
   const startX = cx;
@@ -500,74 +614,85 @@ function buildCountyFairgrounds(
   finishStrip.position.set(startX, startY + 0.08, startZ);
   group.add(finishStrip);
 
+  const gantryPillar = new RoundedBoxGeometry(0.68, 9.8, 0.68, 2, 0.05);
   for (const sz of [-FAIR_OVAL.halfWidth - 0.9, FAIR_OVAL.halfWidth + 0.9]) {
-    const p = new THREE.Mesh(new THREE.BoxGeometry(0.65, 9.6, 0.65), redRoofMat);
-    p.position.set(startX, startY + 4.8, startZ + sz);
-    p.castShadow = true;
-    group.add(p);
+    staticBatch.add(gantryPillar, redRoofMat, { pos: [startX, startY + 4.9, startZ + sz], castShadow: true });
   }
+  gantryPillar.dispose();
+
   const fairBannerTex = createSignTexture(
     'COUNTY FAIR DERBY',
     'PRESS [R] TO RACE 3 LAPS!',
-    '#a62820',
+    '#9e261f',
     '#ffe48c',
   );
   const fairBanner = new THREE.Mesh(
-    new THREE.BoxGeometry(0.45, 2.7, FAIR_OVAL.halfWidth * 2.15),
+    new THREE.BoxGeometry(0.48, 2.75, FAIR_OVAL.halfWidth * 2.15),
     new THREE.MeshStandardMaterial({ map: fairBannerTex, roughness: 0.68 }),
   );
-  fairBanner.position.set(startX, startY + 9.4, startZ);
+  fairBanner.position.set(startX, startY + 9.5, startZ);
   group.add(fairBanner);
 
-  // Red-Roofed Announcer Booth
+  // Red-Roofed Elevated Announcer Booth (with deck railing & overhanging hip roof!)
   const boothX = cx + 22;
   const boothZ = cz - FAIR_OVAL.rz - 18;
   const boothY = getTerrainHeight(boothX, boothZ);
+  const boothLeg = new THREE.BoxGeometry(0.38, 5.6, 0.38);
   for (const [lx, lz] of [
     [-2.2, -2.2],
     [2.2, -2.2],
     [-2.2, 2.2],
     [2.2, 2.2],
   ]) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.38, 5.6, 0.38), woodMat);
-    leg.position.set(boothX + lx!, boothY + 2.8, boothZ + lz!);
-    leg.castShadow = true;
-    group.add(leg);
+    staticBatch.add(boothLeg, woodMat, { pos: [boothX + lx!, boothY + 2.8, boothZ + lz!], castShadow: true });
   }
-  const boothBox = new THREE.Mesh(new THREE.BoxGeometry(5.4, 3.0, 5.4), whiteFenceMat);
-  boothBox.position.set(boothX, boothY + 6.9, boothZ);
-  boothBox.castShadow = true;
-  group.add(boothBox);
-  const boothRoof = new THREE.Mesh(new THREE.ConeGeometry(4.8, 2.6, 4), redRoofMat);
-  boothRoof.position.set(boothX, boothY + 9.7, boothZ);
-  boothRoof.rotation.y = Math.PI / 4;
-  boothRoof.castShadow = true;
-  group.add(boothRoof);
+  boothLeg.dispose();
+  const boothBox = new RoundedBoxGeometry(5.5, 3.0, 5.5, 2, 0.08);
+  staticBatch.add(boothBox, whiteFenceMat, { pos: [boothX, boothY + 6.9, boothZ], castShadow: true });
+  boothBox.dispose();
+  const boothRoof = new THREE.ConeGeometry(4.9, 2.8, 4);
+  staticBatch.add(boothRoof, redRoofMat, {
+    pos: [boothX, boothY + 9.8, boothZ],
+    rot: [0, Math.PI / 4, 0],
+    castShadow: true,
+  });
+  boothRoof.dispose();
 
-  // Covered Wooden Grandstands + 220 Cheering Spectators
+  // Covered Timber Grandstands with Roof Trusses + Striped Carnival Fascia!
   const standZ = cz - FAIR_OVAL.rz - 17;
+  const benchGeo = new RoundedBoxGeometry(72, 0.78, 1.55, 2, 0.04);
   for (let tier = 0; tier < 5; tier++) {
-    const bench = new THREE.Mesh(new THREE.BoxGeometry(72, 0.78, 1.55), woodMat);
-    bench.position.set(cx - 18, baseY + 0.6 + tier * 0.9, standZ - tier * 1.5);
-    bench.castShadow = true;
-    bench.receiveShadow = true;
-    group.add(bench);
+    staticBatch.add(benchGeo, woodMat, {
+      pos: [cx - 18, baseY + 0.6 + tier * 0.9, standZ - tier * 1.5],
+      castShadow: true,
+      receiveShadow: true,
+    });
   }
-  // Shaded grandstand canopy roof
-  const canopy = new THREE.Mesh(new THREE.BoxGeometry(74, 0.32, 9.2), redRoofMat);
-  canopy.position.set(cx - 18, baseY + 9.4, standZ - 3.6);
-  canopy.rotation.x = 0.14;
-  canopy.castShadow = true;
-  group.add(canopy);
-  for (const sx of [-52, -34, -18, -2, 16]) {
-    const col = new THREE.Mesh(new THREE.BoxGeometry(0.35, 9.2, 0.35), woodMat);
-    col.position.set(cx + sx, baseY + 4.6, standZ - 7.5);
-    group.add(col);
-  }
+  benchGeo.dispose();
 
-  const crowdGeo = new THREE.CapsuleGeometry(0.32, 0.75, 4, 6);
+  const canopyGeo = new RoundedBoxGeometry(74.4, 0.36, 9.4, 2, 0.05);
+  staticBatch.add(canopyGeo, redRoofMat, {
+    pos: [cx - 18, baseY + 9.45, standZ - 3.6],
+    rot: [0.14, 0, 0],
+    castShadow: true,
+  });
+  canopyGeo.dispose();
+
+  // White decorative scalloped carnival valance trim along grandstand eaves
+  const valanceGeo = new THREE.BoxGeometry(74.4, 0.55, 0.14);
+  staticBatch.add(valanceGeo, whiteFenceMat, { pos: [cx - 18, baseY + 8.6, standZ + 1.0] });
+  valanceGeo.dispose();
+
+  const colGeo = new THREE.BoxGeometry(0.38, 9.2, 0.38);
+  for (const sx of [-52, -34, -18, -2, 16]) {
+    staticBatch.add(colGeo, woodMat, { pos: [cx + sx, baseY + 4.6, standZ - 7.5], castShadow: true });
+  }
+  colGeo.dispose();
+
+  // Sculpted Cowboy & Townsfolk Cheering Spectators (hatted silhouettes instead of Tic-Tac capsules!)
+  const crowdGeo = createSpectatorGeometry();
   const crowdMat = new THREE.MeshStandardMaterial({ roughness: 0.82 });
-  const crowdCount = 220;
+  const crowdCount = 200;
   const crowdMesh = new THREE.InstancedMesh(crowdGeo, crowdMat, crowdCount);
   crowdMesh.castShadow = true;
   const crowdBaseTransforms: { x: number; y: number; z: number; phase: number; scaleY: number }[] = [];
@@ -579,7 +704,7 @@ function buildCountyFairgrounds(
     const tier = i % 5;
     const x = cx - 51 + (i / crowdCount) * 68 + Math.sin(i * 11.3) * 0.4;
     const z = standZ - tier * 1.5 + Math.cos(i * 7.1) * 0.2;
-    const y = baseY + 1.45 + tier * 0.9;
+    const y = baseY + 0.98 + tier * 0.9;
     const scaleY = 0.88 + (i % 5) * 0.06;
     crowdBaseTransforms.push({ x, y, z, phase: i * 0.73, scaleY });
     dummy.position.set(x, y, z);
@@ -593,59 +718,84 @@ function buildCountyFairgrounds(
   if (crowdMesh.instanceColor) crowdMesh.instanceColor.needsUpdate = true;
   group.add(crowdMesh);
 
-  // Towering Spinning County Fair Ferris Wheel (framed cleanly to the left of the grandstand & starting line!)
+  // Towering Spinning Victorian County Fair Ferris Wheel (with Canopied Carriages & Glowing Marquee Bulbs!)
   const fwX = cx - 54;
   const fwZ = cz - FAIR_OVAL.rz - 46;
   const fwY = getTerrainHeight(fwX, fwZ);
   const wheelRadius = 18.5;
   const hubHeight = 22.0;
 
+  const fwLegGeo = new THREE.CylinderGeometry(0.36, 0.5, 24.5, 10);
   for (const dz of [-2.8, 2.8]) {
     for (const dir of [-1, 1]) {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.48, 24.5, 8), steelMat);
-      leg.position.set(fwX + dir * 5.2, fwY + 11.2, fwZ + dz);
-      leg.rotation.z = dir * 0.24;
-      leg.castShadow = true;
-      group.add(leg);
+      staticBatch.add(fwLegGeo, steelMat, {
+        pos: [fwX + dir * 5.2, fwY + 11.2, fwZ + dz],
+        rot: [0, 0, dir * 0.24],
+        castShadow: true,
+      });
     }
   }
+  fwLegGeo.dispose();
 
+  // Flush ALL 480+ static County Fair fence/grandstand/tower parts into ~5 draw calls!
+  staticBatch.flushInto(group);
+
+  // Spinning wheel assembly (batched into ~6 draw calls!)
   const ferrisWheel = new THREE.Group();
   ferrisWheel.position.set(fwX, fwY + hubHeight, fwZ);
+  const wheelBatch = new MaterialBatcher();
 
-  const rimMat = new THREE.MeshStandardMaterial({ color: '#cf382e', metalness: 0.35, roughness: 0.38 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: '#c4342b', metalness: 0.42, roughness: 0.34 });
+  const rimGeo = new THREE.TorusGeometry(wheelRadius, 0.36, 8, 42);
+  const innerRimGeo = new THREE.TorusGeometry(wheelRadius * 0.62, 0.22, 6, 30);
   for (const rz of [-1.6, 1.6]) {
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(wheelRadius, 0.36, 8, 40), rimMat);
-    rim.position.z = rz;
-    ferrisWheel.add(rim);
-
-    const innerRim = new THREE.Mesh(new THREE.TorusGeometry(wheelRadius * 0.62, 0.22, 6, 28), steelMat);
-    innerRim.position.z = rz;
-    ferrisWheel.add(innerRim);
+    wheelBatch.add(rimGeo, rimMat, { pos: [0, 0, rz] });
+    wheelBatch.add(innerRimGeo, steelMat, { pos: [0, 0, rz] });
   }
+  rimGeo.dispose();
+  innerRimGeo.dispose();
 
-  const gondolaColors = ['#f0c43c', '#3c8ce0', '#e04e3c', '#45b568', '#f5f2e6'];
+  const gondolaMats = ['#e0b13a', '#3579c4', '#cc4335', '#3e9e5c'].map(
+    (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.5 }),
+  );
   const spokeCount = 16;
+  const spokeGeo = new THREE.CylinderGeometry(0.11, 0.11, wheelRadius * 2, 6);
+  const seatGeo = new RoundedBoxGeometry(2.3, 1.05, 2.4, 2, 0.08);
+  const canopyTopGeo = new THREE.ConeGeometry(1.9, 0.85, 4);
+  const canopyPostGeo = new THREE.CylinderGeometry(0.05, 0.05, 1.1, 6);
+  const bulbGeo = new THREE.SphereGeometry(0.24, 6, 6);
+
   for (let i = 0; i < spokeCount; i++) {
     const a = (i / spokeCount) * Math.PI * 2;
-    const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, wheelRadius * 2, 6), steelMat);
-    spoke.rotation.z = a;
-    ferrisWheel.add(spoke);
+    wheelBatch.add(spokeGeo, steelMat, { rot: [0, 0, a] });
 
-    const gondola = new THREE.Mesh(
-      new THREE.BoxGeometry(2.4, 1.8, 2.6),
-      new THREE.MeshStandardMaterial({
-        color: gondolaColors[i % gondolaColors.length]!,
-        roughness: 0.55,
-      }),
-    );
-    gondola.position.set(Math.cos(a) * wheelRadius, Math.sin(a) * wheelRadius, 0);
-    ferrisWheel.add(gondola);
+    const gx = Math.cos(a) * wheelRadius;
+    const gy = Math.sin(a) * wheelRadius;
+    const gMat = gondolaMats[i % gondolaMats.length]!;
+    wheelBatch.add(seatGeo, gMat, { pos: [gx, gy - 0.35, 0] });
+    wheelBatch.add(canopyTopGeo, whiteFenceMat, { pos: [gx, gy + 1.1, 0], rot: [0, Math.PI / 4, 0] });
+    for (const [px, pz] of [
+      [-0.95, -0.95],
+      [0.95, -0.95],
+      [-0.95, 0.95],
+      [0.95, 0.95],
+    ]) {
+      wheelBatch.add(canopyPostGeo, steelMat, { pos: [gx + px!, gy + 0.3, pz!] });
+    }
+    // Warm marquee light bulb on outer rim
+    wheelBatch.add(bulbGeo, bulbGlowMat, { pos: [gx * 1.02, gy * 1.02, 1.75] });
   }
+  spokeGeo.dispose();
+  seatGeo.dispose();
+  canopyTopGeo.dispose();
+  canopyPostGeo.dispose();
+  bulbGeo.dispose();
 
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.25, 4.8, 12), rimMat);
-  hub.rotation.x = Math.PI / 2;
-  ferrisWheel.add(hub);
+  const hubGeo = new THREE.CylinderGeometry(1.3, 1.3, 4.8, 16);
+  wheelBatch.add(hubGeo, rimMat, { rot: [Math.PI / 2, 0, 0] });
+  hubGeo.dispose();
+
+  wheelBatch.flushInto(ferrisWheel);
 
   group.add(ferrisWheel);
   scene.add(group);
@@ -655,7 +805,7 @@ function buildCountyFairgrounds(
 
 /**
  * Builds an organic multi-cluster Western sagebrush shrub (7 layered irregular foliage lobes + vertex AO)
- * — 6x fewer triangles than high-subdiv foliage while preserving rich organic desert silhouettes!
+ * — crisp botanical silhouette at low triangle cost!
  */
 function createBotanicalSagebrushGeometry(): THREE.BufferGeometry {
   const lobes: { x: number; y: number; z: number; rx: number; ry: number; rz: number }[] = [
@@ -717,10 +867,7 @@ function createBotanicalSagebrushGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-/**
- * Builds a high-detail eroded sedimentary sandstone boulder with horizontal bedding shelves
- * and baked warm Monument Valley strata vertex colors (matches the mesa cliffs seamlessly!).
- */
+/** Eroded sedimentary sandstone boulder with horizontal shelves & warm Monument Valley strata */
 function createStratifiedBoulderGeometry(): THREE.BufferGeometry {
   const geo = new THREE.IcosahedronGeometry(1.75, 1);
   const p = geo.attributes.position as THREE.BufferAttribute;
@@ -735,7 +882,6 @@ function createStratifiedBoulderGeometry(): THREE.BufferGeometry {
     let y = p.getY(i);
     let z = p.getZ(i);
 
-    // Sculpt horizontal sedimentary ledges + angular wind-carved flanks
     const shelf = 1.0 + 0.14 * Math.sin(y * 4.2 + x * 0.6) + 0.1 * Math.cos(x * 2.1 - z * 2.4);
     const flatTop = y > 0.7 ? 0.7 + (y - 0.7) * 0.45 : y;
     const flatBottom = flatTop < -0.6 ? -0.6 + (flatTop + 0.6) * 0.35 : flatTop;
@@ -770,19 +916,11 @@ function buildFoliageAndRocks(scene: THREE.Scene): {
     return seed / 0xffffffff;
   };
 
-  // Sculpted organic multi-cluster Western sagebrush shrub (11 layered foliage clusters — no low-poly soccer balls!)
   const sageGeo = createBotanicalSagebrushGeometry();
-  const sageMat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.94,
-  });
+  const sageMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94 });
 
-  // Sculpted stratified sedimentary sandstone boulder (smoothly eroded shelves — matches Monument Valley mesas!)
   const rockGeo = createStratifiedBoulderGeometry();
-  const rockMat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.88,
-  });
+  const rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 });
 
   const sageSpots: { x: number; y: number; z: number; s: number; rot: number }[] = [];
   const rockRecords: RockRecord[] = [];

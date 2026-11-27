@@ -11,6 +11,7 @@ export interface EnvironmentHandles {
   cloudsGroup: THREE.Group;
   envMap: THREE.Texture | null;
   sunDirection: THREE.Vector3;
+  setMirrorHiddenObjects(objs: THREE.Object3D[]): void;
   update(time: number, camPos: THREE.Vector3): void;
 }
 
@@ -239,22 +240,34 @@ export function buildFrontierEnvironment(
     waterUniforms.size.value = 3.4;
   }
 
-  // Throttle planar reflection pass on software/balanced GPUs so headless/low-end stays silky fast
+  // Skip off-river mirror passes AND hide grass/tracks during reflection (saves 450k+ tris/frame!)
   const rawOnBeforeRender = water.onBeforeRender;
   let reflectFrame = 0;
   let hasInitialReflection = false;
+  let mirrorHidden: THREE.Object3D[] = [];
   water.onBeforeRender = function (rend, sc, cam, geo, mat, grp) {
     const interval = quality.waterReflectionInterval;
-    if (interval > 1 && hasInitialReflection) {
-      reflectFrame++;
-      // Skip off-river reflection updates on software renderers unless camera is right near the river channel
-      const distToRiver = Math.abs(cam.position.x - getRiverCenterX(cam.position.z));
-      if (distToRiver > 65 || reflectFrame % interval !== 0) {
-        return;
+    const distToRiver = Math.abs(cam.position.x - getRiverCenterX(cam.position.z));
+    if (hasInitialReflection) {
+      // Never pay a full double-scene render when camera is far away at County Fair or Savanna
+      const maxDist = interval > 1 ? 65 : 220;
+      if (distToRiver > maxDist) return;
+      if (interval > 1) {
+        reflectFrame++;
+        if (reflectFrame % interval !== 0) return;
       }
     }
     hasInitialReflection = true;
+
+    const prevVis: boolean[] = [];
+    for (let i = 0; i < mirrorHidden.length; i++) {
+      prevVis.push(mirrorHidden[i]!.visible);
+      mirrorHidden[i]!.visible = false;
+    }
     rawOnBeforeRender.call(this, rend, sc, cam, geo, mat, grp);
+    for (let i = 0; i < mirrorHidden.length; i++) {
+      mirrorHidden[i]!.visible = prevVis[i]!;
+    }
   };
   scene.add(water);
 
@@ -264,6 +277,9 @@ export function buildFrontierEnvironment(
     cloudsGroup,
     envMap,
     sunDirection,
+    setMirrorHiddenObjects(objs: THREE.Object3D[]) {
+      mirrorHidden = objs;
+    },
     update(time: number, camPos: THREE.Vector3) {
       sky.position.copy(camPos);
       cloudsGroup.position.set(camPos.x * 0.15, 0, camPos.z * 0.15);

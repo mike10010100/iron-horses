@@ -20,6 +20,7 @@ import { ParticleSystem } from './particles';
 import { createPostPipeline, type PostPipeline } from './postprocessing';
 import { detectInitialQuality, QUALITY_PRESETS, type QualityPreset, type QualityTier } from './quality';
 import {
+  createTerrainHeightTexture,
   createTerrainMesh,
   FAIR_OVAL,
   getBiomeAt,
@@ -209,6 +210,7 @@ export class IronHorsesEngine {
   private sunOffset = new THREE.Vector3(115, 130, 82);
   private quality: QualityPreset;
   private textures: ProceduralTexturePack;
+  private heightMapTex: THREE.DataTexture;
   private env: EnvironmentHandles;
   private grassField: WindGrassHandles;
   private wheelTracks: WheelTrackTrail;
@@ -323,11 +325,14 @@ export class IronHorsesEngine {
   private hudAccum = 0;
   private onHudUpdate: (snap: HudSnapshot) => void;
 
-  // Temp vectors
+  // Temp vectors & quaternions (reused every frame for zero GC allocations!)
   private tmpVecA = new THREE.Vector3();
   private tmpVecB = new THREE.Vector3();
+  private tmpDesiredPos = new THREE.Vector3();
+  private tmpDesiredLook = new THREE.Vector3();
   private tmpNormal = new THREE.Vector3();
   private tmpQuat = new THREE.Quaternion();
+  private tmpYawQuat = new THREE.Quaternion();
   private tmpUp = new THREE.Vector3(0, 1, 0);
 
   constructor(canvas: HTMLCanvasElement, onHudUpdate: (snap: HudSnapshot) => void) {
@@ -375,8 +380,15 @@ export class IronHorsesEngine {
 
     const terrain = createTerrainMesh(this.quality.terrainSegments);
     this.scene.add(terrain);
-    this.grassField = createWindGrassField(this.scene, this.env.sunDirection, this.quality);
+    this.heightMapTex = createTerrainHeightTexture(512);
+    this.grassField = createWindGrassField(
+      this.scene,
+      this.env.sunDirection,
+      this.quality,
+      this.heightMapTex,
+    );
     this.wheelTracks = new WheelTrackTrail(this.scene);
+    this.env.setMirrorHiddenObjects([this.grassField.mesh, this.wheelTracks.mesh]);
     this.worldProps = populateWorldProps(this.scene, this.textures);
     this.particles = new ParticleSystem(this.scene);
     this.post = createPostPipeline(this.renderer, this.scene, this.camera, this.quality);
@@ -843,7 +855,13 @@ export class IronHorsesEngine {
     this.post.setQuality(this.quality);
     this.post.setSize(window.innerWidth, window.innerHeight);
     this.grassField.dispose(this.scene);
-    this.grassField = createWindGrassField(this.scene, this.env.sunDirection, this.quality);
+    this.grassField = createWindGrassField(
+      this.scene,
+      this.env.sunDirection,
+      this.quality,
+      this.heightMapTex,
+    );
+    this.env.setMirrorHiddenObjects([this.grassField.mesh, this.wheelTracks.mesh]);
     this.showToast(
       `Graphics: ${tier.toUpperCase()} · ${this.quality.grassBladeCount.toLocaleString()} grass blades · ${this.quality.enableBloom ? 'HDR Bloom ON' : 'Fast Mode'}`,
     );
@@ -940,6 +958,15 @@ export class IronHorsesEngine {
       this.mountY = getTerrainHeight(this.mountX, this.mountZ);
       this.mountVisual.root.position.set(this.mountX, this.mountY, this.mountZ);
     }
+
+    // Snap camera immediately near the warped landmark so fast-travel feels instant & never clips terrain/roofs!
+    const snapY = this.mounted ? this.mountY : this.playerY;
+    this.camLook.set(dest.x, snapY + 2.2, dest.z);
+    this.camPos.set(
+      dest.x - Math.sin(dest.yaw) * 24,
+      snapY + (this.mounted ? 11 : 28),
+      dest.z - Math.cos(dest.yaw) * 24,
+    );
 
     this.showBanner(dest.label, dest.sub, 3.6);
   }
@@ -2417,8 +2444,8 @@ export class IronHorsesEngine {
         : this.playerZ;
     const mountScale = this.mounted ? this.stable[this.activeMountIndex]!.scale : 1.0;
 
-    const desiredPos = new THREE.Vector3();
-    const desiredLook = new THREE.Vector3(focusX, focusY + 1.8 * mountScale, focusZ);
+    const desiredPos = this.tmpDesiredPos;
+    const desiredLook = this.tmpDesiredLook.set(focusX, focusY + 1.8 * mountScale, focusZ);
 
     if (effectiveMode === 'topdown') {
       const giantZoom = ropedGiant ? 1.6 : 1.0;
@@ -2477,7 +2504,7 @@ export class IronHorsesEngine {
     n.lerp(this.tmpUp, 1 - tiltBlend).normalize();
 
     const tiltQuat = this.tmpQuat.setFromUnitVectors(this.tmpUp, n);
-    const yawQuat = new THREE.Quaternion().setFromAxisAngle(this.tmpUp, yaw);
+    const yawQuat = this.tmpYawQuat.setFromAxisAngle(this.tmpUp, yaw);
     obj.quaternion.copy(tiltQuat).multiply(yawQuat);
   }
 
@@ -2627,6 +2654,12 @@ export class IronHorsesEngine {
       cycleCamera: () => this.cycleCameraMode(),
       setQuality: (tier: QualityTier) => this.setQualityTier(tier),
       cycleQuality: () => this.cycleQualityTier(),
+      getRenderStats: () => ({
+        calls: this.renderer.info.render.calls,
+        triangles: this.renderer.info.render.triangles,
+        geometries: this.renderer.info.memory.geometries,
+        textures: this.renderer.info.memory.textures,
+      }),
       getWildTrains: () =>
         this.wildTrains.map((w) => ({
           id: w.id,
@@ -2692,6 +2725,7 @@ export class IronHorsesEngine {
     this.canvas.removeEventListener('wheel', this.onWheel);
     this.audio.dispose();
     this.grassField.dispose(this.scene);
+    this.heightMapTex.dispose();
     this.post.dispose();
     this.net.dispose();
     this.renderer.dispose();

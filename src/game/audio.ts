@@ -29,6 +29,9 @@ export class SteamAudioEngine {
   private reverbSend: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
 
+  // Pre-synthesized Karplus-Strong acoustic guitar pitch cache (zero GC allocations during playback!)
+  private guitarCache = new Map<number, AudioBuffer>();
+
   // Continuous ambient bed nodes (prairie wind + simmering boiler + river water rush)
   private windGain: GainNode | null = null;
   private boilerGain: GainNode | null = null;
@@ -568,33 +571,37 @@ export class SteamAudioEngine {
     }
   }
 
-  /** Physically-modeled Karplus-Strong plucked acoustic Western guitar string! */
+  /** Physically-modeled Karplus-Strong plucked acoustic Western guitar string (cached per pitch — zero GC!) */
   private playAcousticGuitarNote(freq: number, startTime: number, duration: number, volume: number): void {
     if (!this.ctx || !this.dryBus || !this.reverbSend) return;
-    const sr = this.ctx.sampleRate;
-    const period = Math.max(2, Math.round(sr / freq));
-    const totalSamples = Math.floor(sr * duration);
-    const buffer = this.ctx.createBuffer(1, totalSamples, sr);
-    const out = buffer.getChannelData(0);
+    const key = Math.round(freq * 10);
+    let buffer = this.guitarCache.get(key);
+    if (!buffer) {
+      const sr = this.ctx.sampleRate;
+      const period = Math.max(2, Math.round(sr / freq));
+      const totalSamples = Math.floor(sr * 1.6);
+      buffer = this.ctx.createBuffer(1, totalSamples, sr);
+      const out = buffer.getChannelData(0);
 
-    // Excite string with warm low-passed noise burst
-    const ring = new Float32Array(period);
-    let prev = 0;
-    for (let i = 0; i < period; i++) {
-      const white = Math.random() * 2 - 1;
-      ring[i] = 0.55 * white + 0.45 * prev;
-      prev = ring[i]!;
-    }
+      // Excite string with warm low-passed noise burst
+      const ring = new Float32Array(period);
+      let prev = 0;
+      for (let i = 0; i < period; i++) {
+        const white = Math.random() * 2 - 1;
+        ring[i] = 0.55 * white + 0.45 * prev;
+        prev = ring[i]!;
+      }
 
-    // Karplus-Strong waveguide damping loop
-    let ptr = 0;
-    const damp = 0.9945;
-    for (let i = 0; i < totalSamples; i++) {
-      const curr = ring[ptr]!;
-      const next = ring[(ptr + 1) % period]!;
-      out[i] = curr;
-      ring[ptr] = 0.5 * (curr + next) * damp;
-      ptr = (ptr + 1) % period;
+      let ptr = 0;
+      const damp = 0.9945;
+      for (let i = 0; i < totalSamples; i++) {
+        const curr = ring[ptr]!;
+        const next = ring[(ptr + 1) % period]!;
+        out[i] = curr;
+        ring[ptr] = 0.5 * (curr + next) * damp;
+        ptr = (ptr + 1) % period;
+      }
+      this.guitarCache.set(key, buffer);
     }
 
     const src = this.ctx.createBufferSource();
