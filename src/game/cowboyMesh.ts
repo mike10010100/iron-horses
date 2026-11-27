@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { MaterialBatcher } from './meshBatch';
+import { getStudioModelClone } from './modelRegistry';
 
 export interface CowboyVisual {
   root: THREE.Group;
-  leftLeg: THREE.Group;
-  rightLeg: THREE.Group;
-  rightArm: THREE.Group;
+  leftLeg: THREE.Object3D;
+  rightLeg: THREE.Object3D;
+  rightArm: THREE.Object3D;
   spinLoop: THREE.Mesh;
   labelSprite: THREE.Sprite;
   ropeLine: THREE.Mesh;
@@ -123,151 +124,206 @@ export function createCowboyVisual(
   } = {},
 ): CowboyVisual {
   const root = new THREE.Group();
-  const upperBody = new THREE.Group();
-  upperBody.position.set(0, 0.86, 0);
-  root.add(upperBody);
-
   const hatColor = options.hatColor ?? '#5c361e';
   const shirtColor = options.shirtColor ?? '#963426';
-
-  const bootMat = new THREE.MeshStandardMaterial({ color: '#331e11', roughness: 0.72 });
-  const pantsMat = new THREE.MeshStandardMaterial({ color: '#273d59', roughness: 0.88 });
-  const chapsMat = new THREE.MeshStandardMaterial({ color: '#6b4428', roughness: 0.84 });
-  const shirtMat = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.8 });
-  const vestMat = new THREE.MeshStandardMaterial({ color: '#452918', roughness: 0.82 });
-  const bandanaMat = new THREE.MeshStandardMaterial({ color: '#b82e25', roughness: 0.78 });
-  const buckleMat = new THREE.MeshStandardMaterial({ color: '#dfa93f', metalness: 0.84, roughness: 0.24 });
-  const skinMat = new THREE.MeshStandardMaterial({ color: '#dba680', roughness: 0.68 });
-  const hatMat = new THREE.MeshStandardMaterial({ color: hatColor, roughness: 0.82 });
   const ropeMat = new THREE.MeshStandardMaterial({ color: '#e0c082', roughness: 0.85 });
 
-  // ==================== ARTICULATED LEGS WITH LEATHER CHAPS & HEELED BOOTS ====================
-  const buildLeg = (x: number): THREE.Group => {
-    const leg = new THREE.Group();
-    leg.position.set(x, 0.84, 0);
-    const legBatch = new MaterialBatcher();
+  let upperBody: THREE.Object3D;
+  let leftLeg: THREE.Object3D;
+  let rightLeg: THREE.Object3D;
+  let rightArm: THREE.Object3D;
+  let upperBaseY = 0.86;
 
-    const thigh = new THREE.CapsuleGeometry(0.105, 0.56, 4, 8);
-    legBatch.add(thigh, pantsMat, { pos: [0, -0.34, 0], castShadow: true });
-    thigh.dispose();
+  // Prefer the sculpted Blender 5.0 `cowboy.glb` studio character (real jawline, handlebar mustache,
+  // Subsurf+Solidify Stetson, flowing duster tail, draped bandana, holster, coiled lasso & spurred boots!)
+  const studioClone = getStudioModelClone('cowboy');
+  const studioUpper = studioClone?.getObjectByName('UpperBody') ?? null;
+  const studioLeftLeg = studioClone?.getObjectByName('LeftLeg') ?? null;
+  const studioRightLeg = studioClone?.getObjectByName('RightLeg') ?? null;
+  const studioRightArm = studioClone?.getObjectByName('RightArm') ?? null;
 
-    // Sculpted flared leather chaps
-    const chap = new THREE.CylinderGeometry(0.125, 0.138, 0.48, 10);
-    legBatch.add(chap, chapsMat, { pos: [0, -0.28, 0.01] });
-    chap.dispose();
+  if (studioClone && studioUpper && studioLeftLeg && studioRightLeg && studioRightArm) {
+    // Per-wrangler cloned Hat & Shirt materials so Posse & remote players get distinct Western colors
+    const hatMatCache = new Map<THREE.Material, THREE.Material>();
+    const shirtMatCache = new Map<THREE.Material, THREE.Material>();
+    const tintSlot = (mat: THREE.Material): THREE.Material => {
+      if (mat.name === 'Mat_Hat') {
+        let cloned = hatMatCache.get(mat);
+        if (!cloned) {
+          cloned = mat.clone();
+          if ('color' in cloned && cloned.color instanceof THREE.Color) {
+            cloned.color.set(hatColor);
+          }
+          hatMatCache.set(mat, cloned);
+        }
+        return cloned;
+      }
+      if (mat.name === 'Mat_Shirt') {
+        let cloned = shirtMatCache.get(mat);
+        if (!cloned) {
+          cloned = mat.clone();
+          if ('color' in cloned && cloned.color instanceof THREE.Color) {
+            cloned.color.set(shirtColor);
+          }
+          shirtMatCache.set(mat, cloned);
+        }
+        return cloned;
+      }
+      return mat;
+    };
 
-    // Angled heeled cowboy boot + pointed toe + tiny brass spur
-    const bootShaft = new THREE.CylinderGeometry(0.095, 0.088, 0.28, 8);
-    legBatch.add(bootShaft, bootMat, { pos: [0, -0.62, 0] });
-    bootShaft.dispose();
+    studioClone.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        if (Array.isArray(mesh.material)) {
+          mesh.material = mesh.material.map(tintSlot);
+        } else if (mesh.material) {
+          mesh.material = tintSlot(mesh.material);
+        }
+      }
+    });
 
-    const bootFoot = new RoundedBoxGeometry(0.16, 0.14, 0.34, 2, 0.04);
-    legBatch.add(bootFoot, bootMat, { pos: [0, -0.76, 0.06], castShadow: true });
-    bootFoot.dispose();
+    root.add(studioClone);
+    upperBody = studioUpper;
+    leftLeg = studioLeftLeg;
+    rightLeg = studioRightLeg;
+    rightArm = studioRightArm;
+    upperBaseY = upperBody.position.y;
+  } else {
+    // Procedural fallback when `.glb` is not loaded (e.g. offline/unit tests)
+    const fallbackUpper = new THREE.Group();
+    fallbackUpper.position.set(0, 0.86, 0);
+    root.add(fallbackUpper);
+    upperBody = fallbackUpper;
 
-    const spur = new THREE.TorusGeometry(0.035, 0.012, 4, 8);
-    legBatch.add(spur, buckleMat, { pos: [0, -0.76, -0.12], rot: [0, Math.PI / 2, 0] });
-    spur.dispose();
+    const bootMat = new THREE.MeshStandardMaterial({ color: '#331e11', roughness: 0.72 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: '#273d59', roughness: 0.88 });
+    const chapsMat = new THREE.MeshStandardMaterial({ color: '#6b4428', roughness: 0.84 });
+    const shirtMat = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.8 });
+    const vestMat = new THREE.MeshStandardMaterial({ color: '#452918', roughness: 0.82 });
+    const bandanaMat = new THREE.MeshStandardMaterial({ color: '#b82e25', roughness: 0.78 });
+    const buckleMat = new THREE.MeshStandardMaterial({ color: '#dfa93f', metalness: 0.84, roughness: 0.24 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: '#dba680', roughness: 0.68 });
+    const hatMat = new THREE.MeshStandardMaterial({ color: hatColor, roughness: 0.82 });
 
-    legBatch.flushInto(leg);
-    return leg;
-  };
+    const buildLeg = (x: number): THREE.Group => {
+      const leg = new THREE.Group();
+      leg.position.set(x, 0.84, 0);
+      const legBatch = new MaterialBatcher();
 
-  const leftLeg = buildLeg(-0.14);
-  const rightLeg = buildLeg(0.14);
-  root.add(leftLeg, rightLeg);
+      const thigh = new THREE.CapsuleGeometry(0.105, 0.56, 4, 8);
+      legBatch.add(thigh, pantsMat, { pos: [0, -0.34, 0], castShadow: true });
+      thigh.dispose();
 
-  // ==================== UPPER BODY, VEST, DUSTER COAT-TAILS, BANDANA & SCULPTED STETSON ====================
-  const torsoBatch = new MaterialBatcher();
+      const chap = new THREE.CylinderGeometry(0.125, 0.138, 0.48, 10);
+      legBatch.add(chap, chapsMat, { pos: [0, -0.28, 0.01] });
+      chap.dispose();
 
-  // Tapered muscular Western torso + shoulder yoke
-  const torso = new THREE.CylinderGeometry(0.27, 0.21, 0.68, 12);
-  torsoBatch.add(torso, shirtMat, { pos: [0, 0.34, 0], scale: [1.14, 1.0, 0.72], castShadow: true });
-  torso.dispose();
+      const bootShaft = new THREE.CylinderGeometry(0.095, 0.088, 0.28, 8);
+      legBatch.add(bootShaft, bootMat, { pos: [0, -0.62, 0] });
+      bootShaft.dispose();
 
-  const shoulders = new THREE.CapsuleGeometry(0.12, 0.44, 4, 8);
-  torsoBatch.add(shoulders, shirtMat, {
-    pos: [0, 0.62, 0],
-    rot: [0, 0, Math.PI / 2],
-    castShadow: true,
-  });
-  shoulders.dispose();
+      const bootFoot = new RoundedBoxGeometry(0.16, 0.14, 0.34, 2, 0.04);
+      legBatch.add(bootFoot, bootMat, { pos: [0, -0.76, 0.06], castShadow: true });
+      bootFoot.dispose();
 
-  // Open-front leather vest panels + duster coat tail flowing behind waist
-  const vestBack = new RoundedBoxGeometry(0.56, 0.56, 0.16, 2, 0.04);
-  torsoBatch.add(vestBack, vestMat, { pos: [0, 0.36, -0.12], castShadow: true });
-  vestBack.dispose();
-  const vestPanel = new RoundedBoxGeometry(0.22, 0.54, 0.16, 2, 0.04);
-  for (const sx of [-0.18, 0.18]) {
-    torsoBatch.add(vestPanel, vestMat, { pos: [sx, 0.36, 0.08] });
+      const spur = new THREE.TorusGeometry(0.035, 0.012, 4, 8);
+      legBatch.add(spur, buckleMat, { pos: [0, -0.76, -0.12], rot: [0, Math.PI / 2, 0] });
+      spur.dispose();
+
+      legBatch.flushInto(leg);
+      return leg;
+    };
+
+    leftLeg = buildLeg(-0.14);
+    rightLeg = buildLeg(0.14);
+    root.add(leftLeg, rightLeg);
+
+    const torsoBatch = new MaterialBatcher();
+
+    const torso = new THREE.CylinderGeometry(0.27, 0.21, 0.68, 12);
+    torsoBatch.add(torso, shirtMat, { pos: [0, 0.34, 0], scale: [1.14, 1.0, 0.72], castShadow: true });
+    torso.dispose();
+
+    const shoulders = new THREE.CapsuleGeometry(0.12, 0.44, 4, 8);
+    torsoBatch.add(shoulders, shirtMat, {
+      pos: [0, 0.62, 0],
+      rot: [0, 0, Math.PI / 2],
+      castShadow: true,
+    });
+    shoulders.dispose();
+
+    const vestBack = new RoundedBoxGeometry(0.56, 0.56, 0.16, 2, 0.04);
+    torsoBatch.add(vestBack, vestMat, { pos: [0, 0.36, -0.12], castShadow: true });
+    vestBack.dispose();
+    const vestPanel = new RoundedBoxGeometry(0.22, 0.54, 0.16, 2, 0.04);
+    for (const sx of [-0.18, 0.18]) {
+      torsoBatch.add(vestPanel, vestMat, { pos: [sx, 0.36, 0.08] });
+    }
+    vestPanel.dispose();
+
+    const coatTail = new THREE.CylinderGeometry(0.24, 0.36, 0.52, 12, 1, true, Math.PI * 0.65, Math.PI * 0.7);
+    torsoBatch.add(coatTail, vestMat, { pos: [0, -0.16, -0.04], castShadow: true });
+    coatTail.dispose();
+
+    const belt = new THREE.CylinderGeometry(0.235, 0.245, 0.11, 12);
+    torsoBatch.add(belt, bootMat, { pos: [0, 0.02, 0], scale: [1.15, 1.0, 0.78] });
+    belt.dispose();
+    const buckle = new RoundedBoxGeometry(0.13, 0.1, 0.06, 2, 0.02);
+    torsoBatch.add(buckle, buckleMat, { pos: [0, 0.02, 0.2] });
+    buckle.dispose();
+    const hipCoil = new THREE.TorusGeometry(0.13, 0.028, 6, 14);
+    torsoBatch.add(hipCoil, ropeMat, { pos: [-0.28, -0.04, 0.04], rot: [0.15, Math.PI / 2, 0] });
+    hipCoil.dispose();
+
+    const bandana = new THREE.ConeGeometry(0.22, 0.3, 6);
+    torsoBatch.add(bandana, bandanaMat, { pos: [0, 0.64, 0.11], rot: [Math.PI + 0.18, 0, 0] });
+    bandana.dispose();
+
+    const neck = new THREE.CylinderGeometry(0.085, 0.095, 0.14, 8);
+    torsoBatch.add(neck, skinMat, { pos: [0, 0.74, 0] });
+    neck.dispose();
+    const head = new THREE.SphereGeometry(0.195, 14, 12);
+    torsoBatch.add(head, skinMat, { pos: [0, 0.9, 0], scale: [0.95, 1.06, 1.0], castShadow: true });
+    head.dispose();
+
+    const brim = createStetsonBrimGeo();
+    torsoBatch.add(brim, hatMat, { pos: [0, 1.05, 0.01], rot: [-0.05, 0, 0], castShadow: true });
+    brim.dispose();
+    const crown = createStetsonCrownGeo();
+    torsoBatch.add(crown, hatMat, { pos: [0, 1.2, 0.01], rot: [-0.05, 0, 0], castShadow: true });
+    crown.dispose();
+    const hatBand = new THREE.CylinderGeometry(0.238, 0.246, 0.055, 16);
+    torsoBatch.add(hatBand, bootMat, { pos: [0, 1.09, 0.01], scale: [0.95, 1.0, 1.13] });
+    hatBand.dispose();
+    const concho = new THREE.CylinderGeometry(0.036, 0.036, 0.025, 10);
+    torsoBatch.add(concho, buckleMat, { pos: [0, 1.09, 0.28], rot: [Math.PI / 2, 0, 0] });
+    concho.dispose();
+
+    const leftArm = new THREE.CapsuleGeometry(0.072, 0.44, 4, 8);
+    torsoBatch.add(leftArm, shirtMat, { pos: [-0.36, 0.36, 0.04], rot: [-0.14, 0, 0.14], castShadow: true });
+    leftArm.dispose();
+    const leftHand = new THREE.SphereGeometry(0.068, 8, 6);
+    torsoBatch.add(leftHand, bootMat, { pos: [-0.4, 0.09, 0.09] });
+    leftHand.dispose();
+
+    torsoBatch.flushInto(fallbackUpper);
+
+    const fallbackArm = new THREE.Group();
+    fallbackArm.position.set(0.35, 0.62, 0);
+    const armBatch = new MaterialBatcher();
+    const armGeo = new THREE.CapsuleGeometry(0.072, 0.44, 4, 8);
+    armBatch.add(armGeo, shirtMat, { pos: [0, -0.25, 0], castShadow: true });
+    armGeo.dispose();
+    const rightHand = new THREE.SphereGeometry(0.068, 8, 6);
+    armBatch.add(rightHand, bootMat, { pos: [0, -0.51, 0.02] });
+    rightHand.dispose();
+    armBatch.flushInto(fallbackArm);
+    fallbackUpper.add(fallbackArm);
+    rightArm = fallbackArm;
   }
-  vestPanel.dispose();
-
-  // Draped frontier duster coat tail behind legs
-  const coatTail = new THREE.CylinderGeometry(0.24, 0.36, 0.52, 12, 1, true, Math.PI * 0.65, Math.PI * 0.7);
-  torsoBatch.add(coatTail, vestMat, { pos: [0, -0.16, -0.04], castShadow: true });
-  coatTail.dispose();
-
-  // Gunbelt + brass buckle + coiled hip lasso + holster
-  const belt = new THREE.CylinderGeometry(0.235, 0.245, 0.11, 12);
-  torsoBatch.add(belt, bootMat, { pos: [0, 0.02, 0], scale: [1.15, 1.0, 0.78] });
-  belt.dispose();
-  const buckle = new RoundedBoxGeometry(0.13, 0.1, 0.06, 2, 0.02);
-  torsoBatch.add(buckle, buckleMat, { pos: [0, 0.02, 0.2] });
-  buckle.dispose();
-  const hipCoil = new THREE.TorusGeometry(0.13, 0.028, 6, 14);
-  torsoBatch.add(hipCoil, ropeMat, { pos: [-0.28, -0.04, 0.04], rot: [0.15, Math.PI / 2, 0] });
-  hipCoil.dispose();
-
-  // Triangular neckerchief bandana draped forward
-  const bandana = new THREE.ConeGeometry(0.22, 0.3, 6);
-  torsoBatch.add(bandana, bandanaMat, { pos: [0, 0.64, 0.11], rot: [Math.PI + 0.18, 0, 0] });
-  bandana.dispose();
-
-  // Sculpted neck + head + subtle brow/jaw silhouette
-  const neck = new THREE.CylinderGeometry(0.085, 0.095, 0.14, 8);
-  torsoBatch.add(neck, skinMat, { pos: [0, 0.74, 0] });
-  neck.dispose();
-  const head = new THREE.SphereGeometry(0.195, 14, 12);
-  torsoBatch.add(head, skinMat, { pos: [0, 0.9, 0], scale: [0.95, 1.06, 1.0], castShadow: true });
-  head.dispose();
-
-  // Sculpted Curved-Brim Cattleman-Creased Stetson Hat!
-  const brim = createStetsonBrimGeo();
-  torsoBatch.add(brim, hatMat, { pos: [0, 1.05, 0.01], rot: [-0.05, 0, 0], castShadow: true });
-  brim.dispose();
-  const crown = createStetsonCrownGeo();
-  torsoBatch.add(crown, hatMat, { pos: [0, 1.2, 0.01], rot: [-0.05, 0, 0], castShadow: true });
-  crown.dispose();
-  const hatBand = new THREE.CylinderGeometry(0.238, 0.246, 0.055, 16);
-  torsoBatch.add(hatBand, bootMat, { pos: [0, 1.09, 0.01], scale: [0.95, 1.0, 1.13] });
-  hatBand.dispose();
-  const concho = new THREE.CylinderGeometry(0.036, 0.036, 0.025, 10);
-  torsoBatch.add(concho, buckleMat, { pos: [0, 1.09, 0.28], rot: [Math.PI / 2, 0, 0] });
-  concho.dispose();
-
-  // Left arm (sleeved + cuffed leather glove)
-  const leftArm = new THREE.CapsuleGeometry(0.072, 0.44, 4, 8);
-  torsoBatch.add(leftArm, shirtMat, { pos: [-0.36, 0.36, 0.04], rot: [-0.14, 0, 0.14], castShadow: true });
-  leftArm.dispose();
-  const leftHand = new THREE.SphereGeometry(0.068, 8, 6);
-  torsoBatch.add(leftHand, bootMat, { pos: [-0.4, 0.09, 0.09] });
-  leftHand.dispose();
-
-  torsoBatch.flushInto(upperBody);
-
-  // Articulated Right Lasso Arm + Overhead Spinning Lasso Loop
-  const rightArm = new THREE.Group();
-  rightArm.position.set(0.35, 0.62, 0);
-  const armBatch = new MaterialBatcher();
-  const armGeo = new THREE.CapsuleGeometry(0.072, 0.44, 4, 8);
-  armBatch.add(armGeo, shirtMat, { pos: [0, -0.25, 0], castShadow: true });
-  armGeo.dispose();
-  const rightHand = new THREE.SphereGeometry(0.068, 8, 6);
-  armBatch.add(rightHand, bootMat, { pos: [0, -0.51, 0.02] });
-  rightHand.dispose();
-  armBatch.flushInto(rightArm);
-  upperBody.add(rightArm);
 
   const spinLoop = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.042, 8, 24), ropeMat);
   spinLoop.rotation.x = Math.PI / 2;
@@ -320,11 +376,11 @@ export function createCowboyVisual(
         const swing = Math.sin(walkPhase) * 0.62;
         leftLeg.rotation.x = swing;
         rightLeg.rotation.x = -swing;
-        upperBody.position.y = 0.86 + Math.abs(Math.sin(walkPhase)) * 0.04;
+        upperBody.position.y = upperBaseY + Math.abs(Math.sin(walkPhase)) * 0.04;
       } else {
         leftLeg.rotation.x *= 0.85;
         rightLeg.rotation.x *= 0.85;
-        upperBody.position.y = 0.86;
+        upperBody.position.y = upperBaseY;
       }
 
       // Expressive cowboy rodeo brace lean-back when pulling on a roped locomotive!

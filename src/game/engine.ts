@@ -11,10 +11,12 @@ import {
   LASSO_TIERS,
 } from '../../shared/upgrades';
 import { SteamAudioEngine } from './audio';
+import { resolveDynamicPair } from './collision';
 import { type CowboyVisual, createCowboyVisual } from './cowboyMesh';
 import { buildFrontierEnvironment, type EnvironmentHandles } from './environment';
 import { createWindGrassField, type WindGrassHandles } from './grassField';
 import { createLocomotiveVisual, type LocomotiveVisual } from './locomotiveMesh';
+import { getStudioModelClone } from './modelRegistry';
 import { FrontierNetClient } from './netClient';
 import { ParticleSystem } from './particles';
 import { createPostPipeline, type PostPipeline } from './postprocessing';
@@ -245,6 +247,7 @@ export class IronHorsesEngine {
   private mountBoostTimer = 0;
   private mountSteamTimer = 0;
   private mountHopTimer = 0;
+  private bumpSoundCooldown = 0;
 
   private gold = 150;
   private trophies = 0;
@@ -780,8 +783,14 @@ export class IronHorsesEngine {
       this.mountSpeed *= 0.25;
       const sideX = Math.cos(this.mountYaw) * (3.2 * this.stable[this.activeMountIndex]!.scale);
       const sideZ = -Math.sin(this.mountYaw) * (3.2 * this.stable[this.activeMountIndex]!.scale);
-      this.playerX = this.mountX + sideX;
-      this.playerZ = this.mountZ + sideZ;
+      const dismountRes = this.worldProps.collision.resolveCircleAgainstStatic(
+        this.clampWorld(this.mountX + sideX),
+        this.clampWorld(this.mountZ + sideZ),
+        0.58,
+        false,
+      );
+      this.playerX = this.clampWorld(dismountRes.x);
+      this.playerZ = this.clampWorld(dismountRes.z);
       this.playerY = getTerrainHeight(this.playerX, this.playerZ);
       this.playerCowboy.root.visible = true;
       this.playerCowboy.setLabel('YOU', '#ffd63b');
@@ -1745,6 +1754,9 @@ export class IronHorsesEngine {
         this.clearCorralShowcase();
       }
     }
+    if (this.bumpSoundCooldown > 0) {
+      this.bumpSoundCooldown = Math.max(0, this.bumpSoundCooldown - dt);
+    }
   }
 
   private updateOnFootPlayer(dt: number): void {
@@ -1808,11 +1820,39 @@ export class IronHorsesEngine {
       this.playerSpeed *= Math.max(0, 1 - 12 * dt);
     }
 
-    // Check for comedic charge bump from fast wild Streamliners/Giants on foot!
-    if (this.knockbackTimer <= 0) {
-      for (const t of this.wildTrains) {
-        if (t.id === this.lassoTargetId) continue;
-        if (t.speed < 11 && !t.isGiant) continue;
+    // Solid static world hitboxes for on-foot cowboy (barns, fences, boulders, cacti, sandstone arch pillars!)
+    const footStatic = this.worldProps.collision.resolveCircleAgainstStatic(
+      this.playerX,
+      this.playerZ,
+      0.58,
+      false,
+    );
+    if (footStatic.hit) {
+      this.playerX = this.clampWorld(footStatic.x);
+      this.playerZ = this.clampWorld(footStatic.z);
+    }
+
+    // Solid capsule hitbox against player's own parked locomotive (can't ghost through BLUEY!)
+    const activeMountScale = this.stable[this.activeMountIndex]!.scale;
+    const parkedPush = resolveDynamicPair(
+      { x: this.playerX, z: this.playerZ, yaw: this.playerYaw, radius: 0.58, halfLength: 0, mass: 1 },
+      {
+        x: this.mountX,
+        z: this.mountZ,
+        yaw: this.mountYaw,
+        radius: 1.38 * activeMountScale,
+        halfLength: 2.35 * activeMountScale,
+        mass: 50,
+      },
+    );
+    if (parkedPush.hit) {
+      this.playerX = this.clampWorld(this.playerX + parkedPush.pushAx);
+      this.playerZ = this.clampWorld(this.playerZ + parkedPush.pushAz);
+    }
+
+    // Check for comedic charge bump from fast wild Streamliners/Giants, AND solid collision with all wild locomotives!
+    for (const t of this.wildTrains) {
+      if (this.knockbackTimer <= 0 && t.id !== this.lassoTargetId && (t.speed >= 11 || t.isGiant)) {
         const hitRadius = 2.6 * t.genome.scale;
         const dx = this.playerX - t.x;
         const dz = this.playerZ - t.z;
@@ -1822,10 +1862,26 @@ export class IronHorsesEngine {
           this.knockbackVz = (dz / d) * 20;
           this.knockbackTimer = 0.55;
           this.audio.playWhistle(t.genome.whistlePitch, 0.45);
+          this.audio.playMetalBump(0.65);
           this.particles.emit('dust', this.playerX, this.playerY + 0.5, this.playerZ, 0, 2, 0, 1.3);
           this.showToast(`WHOA! Watch out for ${t.genome.name}'s cowcatcher!`);
           break;
         }
+      }
+      const trainPush = resolveDynamicPair(
+        { x: this.playerX, z: this.playerZ, yaw: this.playerYaw, radius: 0.58, halfLength: 0, mass: 1 },
+        {
+          x: t.x,
+          z: t.z,
+          yaw: t.yaw,
+          radius: 1.36 * t.genome.scale,
+          halfLength: 2.3 * t.genome.scale,
+          mass: 50 * t.genome.scale,
+        },
+      );
+      if (trainPush.hit) {
+        this.playerX = this.clampWorld(this.playerX + trainPush.pushAx);
+        this.playerZ = this.clampWorld(this.playerZ + trainPush.pushAz);
       }
     }
 
@@ -1896,6 +1952,17 @@ export class IronHorsesEngine {
           ropeEnd = target.visual.getWorldLassoAnchor(this.tmpVecB);
         }
       }
+    }
+
+    const postRopeStatic = this.worldProps.collision.resolveCircleAgainstStatic(
+      this.playerX,
+      this.playerZ,
+      0.58,
+      false,
+    );
+    if (postRopeStatic.hit) {
+      this.playerX = this.clampWorld(postRopeStatic.x);
+      this.playerZ = this.clampWorld(postRopeStatic.z);
     }
 
     this.playerY = Math.max(WATER_LEVEL - 0.35, getTerrainHeight(this.playerX, this.playerZ));
@@ -1985,8 +2052,9 @@ export class IronHorsesEngine {
       }
     }
 
-    // Giant Leviathan & High-Power Dreadnought boulder smashing!
-    if (stats.power >= 85 && Math.abs(this.mountSpeed) > 6) {
+    // Giant Leviathan & High-Power Dreadnought boulder smashing (disables smashed boulder colliders!)
+    const canSmashBoulders = stats.power >= 85 && Math.abs(this.mountSpeed) > 6;
+    if (canSmashBoulders) {
       const smashed = this.worldProps.trySmashBoulders(this.mountX, this.mountZ, 3.2 * genome.scale);
       if (smashed.length > 0) {
         this.audio.playBoulderSmash();
@@ -2008,6 +2076,97 @@ export class IronHorsesEngine {
       }
     }
 
+    // Solid static world collision for mounted locomotive (barns, fences, grandstands, arches, cacti, boulders!)
+    const staticRes = this.worldProps.collision.resolveLocomotiveAgainstStatic(
+      this.mountX,
+      this.mountZ,
+      this.mountYaw,
+      genome.scale,
+      canSmashBoulders,
+    );
+    if (staticRes.hit) {
+      this.mountX = this.clampWorld(staticRes.x);
+      this.mountZ = this.clampWorld(staticRes.z);
+      const vDotN =
+        fwdX * this.mountSpeed * staticRes.hitNormalX + fwdZ * this.mountSpeed * staticRes.hitNormalZ;
+      if (vDotN < -0.4) {
+        const glance = Math.max(0, 1 - Math.abs(vDotN) / (Math.abs(this.mountSpeed) + 0.01));
+        this.mountSpeed *= Math.max(0.16, glance * 0.72);
+        if (Math.abs(vDotN) > 4.2 && this.bumpSoundCooldown <= 0) {
+          this.bumpSoundCooldown = 0.28;
+          this.audio.playMetalBump(Math.min(1, Math.abs(vDotN) / 18));
+          const sparkX = this.mountX - staticRes.hitNormalX * 1.4 * genome.scale;
+          const sparkZ = this.mountZ - staticRes.hitNormalZ * 1.4 * genome.scale;
+          for (let i = 0; i < 5; i++) {
+            this.particles.emit(
+              'spark',
+              sparkX,
+              this.mountY + 1.2,
+              sparkZ,
+              staticRes.hitNormalX * 3 + (Math.random() - 0.5) * 4,
+              2.2 + Math.random() * 2.5,
+              staticRes.hitNormalZ * 3 + (Math.random() - 0.5) * 4,
+              1.1,
+            );
+          }
+        }
+      }
+    }
+
+    // Solid Locomotive ↔ Locomotive collision against wild herds (mass-weighted deflection + iron sparks!)
+    const playerMass = genome.scale ** 3 * 12;
+    for (const w of this.wildTrains) {
+      const wMass = w.genome.scale ** 3 * 12;
+      const pair = resolveDynamicPair(
+        {
+          x: this.mountX,
+          z: this.mountZ,
+          yaw: this.mountYaw,
+          radius: 1.38 * genome.scale,
+          halfLength: 2.35 * genome.scale,
+          mass: playerMass,
+        },
+        {
+          x: w.x,
+          z: w.z,
+          yaw: w.yaw,
+          radius: 1.38 * w.genome.scale,
+          halfLength: 2.35 * w.genome.scale,
+          mass: wMass,
+        },
+      );
+      if (pair.hit) {
+        this.mountX = this.clampWorld(this.mountX + pair.pushAx);
+        this.mountZ = this.clampWorld(this.mountZ + pair.pushAz);
+        if (!w.syncedByServer) {
+          w.x = this.clampWorld(w.x + pair.pushBx);
+          w.z = this.clampWorld(w.z + pair.pushBz);
+          w.targetYaw = Math.atan2(-pair.normalX, -pair.normalZ) + (Math.random() - 0.5) * 0.4;
+          w.aiTimer = Math.max(w.aiTimer, 1.1);
+        }
+        const closing = fwdX * this.mountSpeed * pair.normalX + fwdZ * this.mountSpeed * pair.normalZ;
+        if (closing < -1.5) {
+          this.mountSpeed *= 0.58;
+          if (this.bumpSoundCooldown <= 0) {
+            this.bumpSoundCooldown = 0.3;
+            this.audio.playMetalBump(Math.min(1, Math.abs(closing) / 14));
+            for (let i = 0; i < 6; i++) {
+              this.particles.emit(
+                'spark',
+                pair.contactX,
+                this.mountY + 1.4,
+                pair.contactZ,
+                (Math.random() - 0.5) * 6,
+                2.5 + Math.random() * 3,
+                (Math.random() - 0.5) * 6,
+                1.2,
+              );
+            }
+          }
+        }
+      }
+    }
+
     this.mountY = getTerrainHeight(this.mountX, this.mountZ);
     this.alignEntityToTerrain(this.mountVisual.root, this.mountX, this.mountZ, this.mountYaw, 0.72);
     if (this.mountHopTimer > 0) {
@@ -2018,10 +2177,10 @@ export class IronHorsesEngine {
 
     const seat = this.mountVisual.getWorldRiderSeat(this.tmpVecA);
     this.playerX = this.mountX;
-    this.playerY = seat.y - 0.12;
+    this.playerY = seat.y;
     this.playerZ = this.mountZ;
     this.playerYaw = this.mountYaw;
-    this.playerCowboy.root.position.set(seat.x, seat.y - 0.1, seat.z);
+    this.playerCowboy.root.position.set(seat.x, seat.y, seat.z);
     this.playerCowboy.root.rotation.y = this.mountYaw;
     this.playerCowboy.update(dt, 0, false, null, null, 0);
 
@@ -2189,10 +2348,62 @@ export class IronHorsesEngine {
         t.aiTimer = 1.5;
       }
 
+      // Resolve wild trains against static world obstacles (barns, fences, boulders, cacti, arch pillars!)
+      const wildStatic = this.worldProps.collision.resolveLocomotiveAgainstStatic(
+        t.x,
+        t.z,
+        t.yaw,
+        t.genome.scale,
+        t.isGiant,
+      );
+      if (wildStatic.hit) {
+        t.x = this.clampWorld(wildStatic.x);
+        t.z = this.clampWorld(wildStatic.z);
+        t.targetYaw = Math.atan2(wildStatic.hitNormalX, wildStatic.hitNormalZ) + (Math.random() - 0.5) * 0.65;
+        t.aiTimer = Math.max(t.aiTimer, 1.2);
+      }
+
       t.y = getTerrainHeight(t.x, t.z);
       this.alignEntityToTerrain(t.visual.root, t.x, t.z, t.yaw, t.genome.stats.cliffGrip >= 60 ? 0.92 : 0.6);
       t.visual.updateAnimation(dt, t.speed, t.turnRate);
       this.emitTrainSteam(t, dt);
+    }
+
+    // Solid pairwise separation between wild locomotives so herds never ghost through each other!
+    for (let i = 0; i < this.wildTrains.length; i++) {
+      const a = this.wildTrains[i]!;
+      for (let j = i + 1; j < this.wildTrains.length; j++) {
+        const b = this.wildTrains[j]!;
+        if (a.syncedByServer && b.syncedByServer) continue;
+        const pair = resolveDynamicPair(
+          {
+            x: a.x,
+            z: a.z,
+            yaw: a.yaw,
+            radius: 1.36 * a.genome.scale,
+            halfLength: 2.3 * a.genome.scale,
+            mass: a.syncedByServer ? 999 : a.genome.scale ** 3 * 12,
+          },
+          {
+            x: b.x,
+            z: b.z,
+            yaw: b.yaw,
+            radius: 1.36 * b.genome.scale,
+            halfLength: 2.3 * b.genome.scale,
+            mass: b.syncedByServer ? 999 : b.genome.scale ** 3 * 12,
+          },
+        );
+        if (pair.hit) {
+          if (!a.syncedByServer) {
+            a.x = this.clampWorld(a.x + pair.pushAx);
+            a.z = this.clampWorld(a.z + pair.pushAz);
+          }
+          if (!b.syncedByServer) {
+            b.x = this.clampWorld(b.x + pair.pushBx);
+            b.z = this.clampWorld(b.z + pair.pushBz);
+          }
+        }
+      }
     }
   }
 
@@ -2660,6 +2871,41 @@ export class IronHorsesEngine {
         geometries: this.renderer.info.memory.geometries,
         textures: this.renderer.info.memory.textures,
       }),
+      getColliderCount: () => this.worldProps.collision.getColliderCount(),
+      hasStudioModels: () =>
+        Boolean(
+          getStudioModelClone('cowboy') &&
+            getStudioModelClone('loco_classic') &&
+            getStudioModelClone('loco_streamliner') &&
+            getStudioModelClone('ranch_barn') &&
+            getStudioModelClone('water_tower') &&
+            getStudioModelClone('saguaro_cactus') &&
+            getStudioModelClone('sandstone_arch'),
+        ),
+      setCameraZoom: (zoom: number) => {
+        this.cameraZoom = Math.max(0.28, Math.min(2.1, zoom));
+      },
+      teleportForTest: (x: number, z: number, yaw = 0, mounted = false) => {
+        this.mounted = mounted;
+        if (mounted) {
+          this.mountX = x;
+          this.mountZ = z;
+          this.mountYaw = yaw;
+          this.mountSpeed = 0;
+          this.mountY = getTerrainHeight(x, z);
+          this.playerX = x;
+          this.playerZ = z;
+        } else {
+          this.playerX = x;
+          this.playerZ = z;
+          this.playerYaw = yaw;
+          this.playerSpeed = 0;
+          this.playerY = getTerrainHeight(x, z);
+        }
+        const y = getTerrainHeight(x, z);
+        this.camLook.set(x, y + 2, z);
+        this.camPos.set(x - Math.sin(yaw) * 18, y + (mounted ? 9 : 16), z - Math.cos(yaw) * 18);
+      },
       getWildTrains: () =>
         this.wildTrains.map((w) => ({
           id: w.id,

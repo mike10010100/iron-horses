@@ -92,12 +92,16 @@ async function main() {
     const ctx1 = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     const page1 = await ctx1.newPage();
     const errors = [];
+    const failedAssets = [];
     page1.on('pageerror', (e) => errors.push(e.message));
     page1.on('console', (m) => {
       if (m.type() === 'error') errors.push(m.text());
     });
+    page1.on('response', (res) => {
+      if (res.status() >= 400) failedAssets.push(`${res.status()} ${res.url()}`);
+    });
 
-    // 1. Spawn, WebGL render & WebSocket connection
+    // 1. Spawn, Blender `.glb` studio model load, Solid Hitboxes & WebSocket connection
     await page1.goto(`${BASE_URL}/?room=E2EROOM&name=MIKE`, { waitUntil: 'domcontentloaded' });
     await page1.waitForFunction(
       () => window.__IRON_HORSES__ && window.__IRON_HORSES__.getSnapshot().netStatus === 'connected',
@@ -105,11 +109,43 @@ async function main() {
       { timeout: 12000, polling: 200 },
     );
     await page1.waitForTimeout(700);
-    const snapA = await page1.evaluate(() => window.__IRON_HORSES__.getSnapshot());
+    const bootCheck = await page1.evaluate(() => ({
+      snap: window.__IRON_HORSES__.getSnapshot(),
+      hasStudioModels: window.__IRON_HORSES__.hasStudioModels(),
+      colliderCount: window.__IRON_HORSES__.getColliderCount(),
+    }));
+    const snapA = bootCheck.snap;
+    assert(bootCheck.hasStudioModels === true, 'Expected all 7 Blender studio .glb models to load');
+    assert(
+      bootCheck.colliderCount > 450,
+      `Expected > 450 solid world colliders, got ${bootCheck.colliderCount}`,
+    );
     assert(snapA.stable.length === 1 && snapA.stable[0].name === 'BLUEY', 'Missing starter BLUEY');
     assert(snapA.coalVeinsAvailable === 6, `Expected 6 coal veins, got ${snapA.coalVeinsAvailable}`);
     await maybeShot(page1, '01-prairie-soft-smoke.png');
-    results.push({ scenario: 'Spawn, soft-smoke WebGL & WebSocket connect', status: 'PASS' });
+    results.push({ scenario: 'Spawn, Blender GLB models, solid hitboxes & WebSocket', status: 'PASS' });
+
+    // 1b. Solid Hitbox Verification: walking into the Ranch Barn wall MUST be blocked!
+    await page1.evaluate(() => {
+      window.__IRON_HORSES__.setCameraMode('topdown');
+      // Place cowboy right outside the eastern wall of the Ranch Barn (barn center x=-78, halfW=6.75 -> wall at -71.25)
+      window.__IRON_HORSES__.teleportForTest(-70.0, 180, -Math.PI / 2, false);
+    });
+    await page1.waitForTimeout(300);
+    await page1.keyboard.down('KeyA'); // In topdown camera, KeyA walks straight West (-X) into barn wall!
+    await page1.waitForTimeout(800);
+    await page1.keyboard.up('KeyA');
+    const afterBarnBump = await page1.evaluate(() => window.__IRON_HORSES__.getSnapshot().coords);
+    assert(
+      afterBarnBump.x >= -72,
+      `Expected Ranch Barn solid hitbox to block cowboy outside x=-71.25, got x=${afterBarnBump.x}`,
+    );
+    await page1.evaluate(() => {
+      window.__IRON_HORSES__.setCameraMode('auto');
+      window.__IRON_HORSES__.warpToLandmark('prairie');
+    });
+    await page1.waitForTimeout(250);
+    results.push({ scenario: 'Solid hitbox blocks walking through Ranch Barn wall', status: 'PASS' });
 
     // 2. Lasso rodeo tug-of-war (respecting cooling/surge phases!) & taming
     await page1.evaluate(() => window.__IRON_HORSES__.moveNearWild('classic'));
@@ -305,8 +341,9 @@ async function main() {
     assert(reloaded.lassoTier === 2, 'Lasso upgrade tier did not persist across reload');
     results.push({ scenario: 'Cross-breeding & localStorage persistence across reload', status: 'PASS' });
 
+    assert(failedAssets.length === 0, `HTTP >=400 asset failures: ${failedAssets.join(' | ')}`);
     assert(errors.length === 0, `Browser errors detected: ${errors.join(' | ')}`);
-    results.push({ scenario: 'Zero console/page/WebGL errors', status: 'PASS' });
+    results.push({ scenario: 'Zero console/page/WebGL/asset errors', status: 'PASS' });
 
     console.log(JSON.stringify({ ok: true, results }, null, 2));
   } finally {

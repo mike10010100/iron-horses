@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { LocomotiveGenome } from '../../shared/types';
 import { MaterialBatcher, mergeNormalizedGeometries } from './meshBatch';
+import { getStudioModelClone } from './modelRegistry';
 import type { ProceduralTexturePack } from './textures';
 
 export interface LocomotiveVisual {
@@ -522,6 +523,215 @@ export function createLocomotiveVisual(
     roughness: 0.9,
   });
 
+  // ==================== BLENDER 5.0 STUDIO `.GLB` LOCOMOTIVE PIPELINE ====================
+  const studioKey = isStreamliner ? 'loco_streamliner' : 'loco_classic';
+  const studioClone = getStudioModelClone(studioKey);
+  if (studioClone) {
+    // UV-free weathered railroad PBR materials (3D position weathering + PMREM IBL envMap — crisp on Blender meshes!)
+    const studioPrimaryMat = new THREE.MeshStandardMaterial({
+      color: heritagePrimary,
+      envMap,
+      envMapIntensity: isStreamliner ? 1.25 : 0.9,
+      roughness: isStreamliner ? 0.18 : 0.36,
+      metalness: isStreamliner ? 0.68 : 0.48,
+    });
+    applyRailroadWeathering(studioPrimaryMat);
+
+    const studioIronMat = new THREE.MeshStandardMaterial({
+      color: '#1e2127',
+      envMap,
+      envMapIntensity: 0.72,
+      roughness: 0.44,
+      metalness: 0.76,
+    });
+    applyRailroadWeathering(studioIronMat);
+
+    const slotMats: Record<string, THREE.Material> = {
+      Mat_Primary: studioPrimaryMat,
+      Mat_Secondary: secondaryMat,
+      Mat_Iron: studioIronMat,
+      Mat_Brass: brassMat,
+      Mat_Copper: copperMat,
+      Mat_Wheel: wheelMat,
+      Mat_Steel: steelRimMat,
+      Mat_Coal: coalMat,
+      Mat_CabInterior: darkCabInterior,
+      Mat_Glow: glowMat,
+      Mat_Ember: emberMat,
+      Mat_Tail: tailGlowMat,
+      Mat_Glass: glassMat,
+    };
+
+    const mapSlot = (m: THREE.Material): THREE.Material => slotMats[m.name] ?? m;
+    studioClone.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        if (Array.isArray(mesh.material)) {
+          mesh.material = mesh.material.map(mapSlot);
+        } else if (mesh.material) {
+          mesh.material = mapSlot(mesh.material);
+        }
+      }
+    });
+
+    const locoRoot =
+      studioClone.getObjectByName(isStreamliner ? 'StreamlinerRoot' : 'LocoRoot') ?? studioClone;
+    let tenderGroup: THREE.Group | null = null;
+    const driveRadius = isStreamliner ? 0.72 : 0.76;
+
+    // Reparent engine body, wheels & rods into `bodyGroup` and articulated tender directly under `root`
+    for (const child of [...locoRoot.children]) {
+      if (child.name === 'Tender') {
+        if (genome.hasTender) {
+          root.add(child);
+          tenderGroup = child as THREE.Group;
+          for (const tChild of child.children) {
+            if (tChild.name.startsWith('TenderWheel_')) {
+              wheels.push(tChild);
+            }
+          }
+        }
+      } else {
+        bodyGroup.add(child);
+        if (child.name.startsWith('Wheel_')) {
+          wheels.push(child);
+        } else if (child.name === 'Rod_0' || child.name === 'Rod_1') {
+          rods.push({
+            mesh: child,
+            baseY: child.position.y,
+            baseZ: child.position.z,
+            side: child.name === 'Rod_0' ? -1 : 1,
+          });
+        }
+      }
+    }
+
+    // Soft NaN-proof volumetric warm headlamp glow cone
+    const lightCone = new THREE.Mesh(new THREE.ConeGeometry(0.62, 2.8, 14, 1, true), beamMat);
+    lightCone.rotation.x = -Math.PI / 2;
+    lightCone.position.set(0, isStreamliner ? 1.98 : 2.84, isStreamliner ? 5.65 : 4.55);
+    bodyGroup.add(lightCone);
+
+    // Painted brass-framed cab side nameplates on classic/climber/giant/hybrid locomotives
+    if (!isStreamliner) {
+      const plateTex = createNameplateTexture(genome.name, '#1b1d24', genome.secondaryColor);
+      const plateMat = new THREE.MeshStandardMaterial({ map: plateTex, roughness: 0.5 });
+      for (const sx of [-1.14, 1.14]) {
+        const plate = new THREE.Mesh(new THREE.PlaneGeometry(1.52, 0.36), plateMat);
+        plate.position.set(sx, 1.6, -1.98);
+        plate.rotation.y = sx > 0 ? Math.PI / 2 : -Math.PI / 2;
+        bodyGroup.add(plate);
+      }
+
+      // Unique genome-trait hard-surface attachments (Cog Climber gears & saddle tanks, Hybrid cowl, Giant twin stacks!)
+      const traitBatch = new MaterialBatcher();
+      if (isClimber) {
+        const tankGeo = new RoundedBoxGeometry(0.42, 0.88, 2.65, 3, 0.08);
+        for (const sx of [-1.02, 1.02]) {
+          traitBatch.add(tankGeo, studioPrimaryMat, { pos: [sx, 1.9, 0.52], castShadow: true });
+        }
+        tankGeo.dispose();
+        const bumper = new RoundedBoxGeometry(2.24, 0.3, 0.28, 2, 0.04);
+        traitBatch.add(bumper, secondaryMat, { pos: [0, 1.12, 3.22] });
+        bumper.dispose();
+      }
+      if (genome.hasStreamlineCowl) {
+        const cowlGeo = createStreamlinerNoseGeo(0.92, 1.42);
+        traitBatch.add(cowlGeo, secondaryMat, { pos: [0, 1.98, 3.04], castShadow: true });
+        cowlGeo.dispose();
+      }
+      if (isGiant || genome.smokestackStyle === 'twin') {
+        const twinStack = createCappedStackGeo(1.24, 0.28);
+        traitBatch.add(twinStack, studioIronMat, { pos: [0, 2.74, 1.68], castShadow: true });
+        twinStack.dispose();
+        const airTank = new THREE.CylinderGeometry(0.22, 0.22, 2.2, 12);
+        for (const sx of [-1.12, 1.12]) {
+          traitBatch.add(airTank, studioIronMat, { pos: [sx, 1.24, 0.35], rot: [Math.PI / 2, 0, 0] });
+        }
+        airTank.dispose();
+      }
+      traitBatch.flushInto(bodyGroup);
+    }
+
+    // Mountain Climber spinning brass rack-and-pinion cog gears underneath chassis!
+    if (genome.hasCogGears) {
+      for (const cz of [-1.0, 0.4, 1.7]) {
+        const cog = buildSculptedCogGear(0.58, brassMat);
+        cog.position.set(0, 0.56, cz);
+        bodyGroup.add(cog);
+        cogGears.push(cog);
+      }
+    }
+
+    const smokestackTipLocal = isStreamliner
+      ? new THREE.Vector3(0, 3.22, 1.65)
+      : new THREE.Vector3(0, 4.32, 2.44);
+    const lassoAnchorLocal = isStreamliner
+      ? new THREE.Vector3(0, 2.65, 1.65)
+      : new THREE.Vector3(0, 2.9, 2.44);
+    const riderSeatLocal = isStreamliner
+      ? new THREE.Vector3(0, 3.12, -1.85)
+      : new THREE.Vector3(0, 3.85, -2.04);
+
+    root.scale.setScalar(genome.scale);
+
+    let wheelPhase = 0;
+    let tenderAngle = 0;
+
+    return {
+      root,
+      bodyGroup,
+      tenderGroup,
+      wheels,
+      rods,
+      cogGears,
+      smokestackTipLocal,
+      lassoAnchorLocal,
+      riderSeatLocal,
+      updateAnimation(dt: number, speed: number, turnRate: number) {
+        const spin = (speed / (driveRadius * genome.scale)) * dt;
+        wheelPhase += spin;
+        for (const w of wheels) {
+          w.rotation.x += spin;
+        }
+        for (const r of rods) {
+          const phase = wheelPhase + (r.side > 0 ? 0 : Math.PI * 0.5);
+          r.mesh.position.y = r.baseY + Math.sin(phase) * 0.2;
+          r.mesh.position.z = r.baseZ + Math.cos(phase) * 0.2;
+        }
+        for (const cg of cogGears) {
+          cg.rotation.x += spin * 1.6;
+        }
+
+        if (Math.abs(speed) > 0.4) {
+          bodyGroup.position.y = Math.abs(Math.sin(wheelPhase * 2)) * 0.04;
+          bodyGroup.rotation.z = Math.sin(wheelPhase) * 0.016 - turnRate * 0.045;
+        } else {
+          bodyGroup.position.y *= 0.85;
+          bodyGroup.rotation.z *= 0.85;
+        }
+
+        if (tenderGroup) {
+          const targetTenderYaw = Math.max(-0.52, Math.min(0.52, -turnRate * 0.38));
+          tenderAngle += (targetTenderYaw - tenderAngle) * Math.min(1, dt * 6);
+          tenderGroup.rotation.y = tenderAngle;
+        }
+      },
+      getWorldSmokestackTip(target = new THREE.Vector3()): THREE.Vector3 {
+        return bodyGroup.localToWorld(target.copy(smokestackTipLocal));
+      },
+      getWorldLassoAnchor(target = new THREE.Vector3()): THREE.Vector3 {
+        return bodyGroup.localToWorld(target.copy(lassoAnchorLocal));
+      },
+      getWorldRiderSeat(target = new THREE.Vector3()): THREE.Vector3 {
+        return bodyGroup.localToWorld(target.copy(riderSeatLocal));
+      },
+    };
+  }
+
+  // ==================== PROCEDURAL FALLBACK BUILDER ====================
   const bodyBatch = new MaterialBatcher();
 
   // Heavy beveled forged-iron chassis undercarriage frame

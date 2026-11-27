@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { CollisionWorld } from './collision';
 import { MaterialBatcher, mergeNormalizedGeometries } from './meshBatch';
+import { getStudioModelClone, getStudioModelGeometry } from './modelRegistry';
 import {
   FAIR_OVAL,
   getFairOvalTrackDistance,
@@ -59,6 +61,7 @@ export interface AnimatedWorldHandles {
   ferrisWheel: THREE.Group;
   crowdMesh: THREE.InstancedMesh;
   crowdBaseTransforms: { x: number; y: number; z: number; phase: number; scaleY: number }[];
+  collision: CollisionWorld;
   update(time: number, dt: number): void;
   tryHarvestCoal(x: number, z: number, radius: number): CoalVeinHit | null;
   trySmashBoulders(x: number, z: number, radius: number): SmashedRockHit[];
@@ -147,16 +150,21 @@ export function populateWorldProps(
   scene: THREE.Scene,
   textures: ProceduralTexturePack,
 ): AnimatedWorldHandles {
-  // 1. Batched Western Ranch & Cross-Breeding Corral (Gambrel Barn + Banded Railroad Water Tower!)
-  buildRanchCorral(scene, textures);
+  const collision = new CollisionWorld();
 
-  // 2. Batched County Fairgrounds (Dirt Oval, White Paddock, Trussed Grandstand, Canopy Ferris Wheel!)
-  const { ferrisWheel, crowdMesh, crowdBaseTransforms } = buildCountyFairgrounds(scene, textures);
+  // 1. Batched Western Ranch & Cross-Breeding Corral (Blender Gambrel Barn + Railroad Water Tower + Solid Hitboxes!)
+  buildRanchCorral(scene, textures, collision);
 
-  // 3. Sculpted 3D Western Sagebrush & Stratified Sandstone Boulders!
-  const { rocksMesh, rockRecords } = buildFoliageAndRocks(scene);
+  // 2. Batched County Fairgrounds (Dirt Oval, White Paddock, Trussed Grandstand, Canopy Ferris Wheel + Solid Hitboxes!)
+  const { ferrisWheel, crowdMesh, crowdBaseTransforms } = buildCountyFairgrounds(scene, textures, collision);
 
-  // 4. Interactive Anthracite Coal Veins (Prairie seams + High-value Monument Valley Summit Veins!)
+  // 3. Monument Valley Ride-Through Natural Sandstone Arches (Blender `.glb` with Pillar Hitboxes & Open Center!)
+  const archCoords = buildMonumentArches(scene, collision);
+
+  // 4. Sculpted 3D Western Sagebrush, Instanced Blender Saguaro Cacti & Stratified Sandstone Boulders!
+  const { rocksMesh, rockRecords } = buildFoliageAndRocks(scene, collision, archCoords);
+
+  // 5. Interactive Anthracite Coal Veins (Prairie seams + High-value Monument Valley Summit Veins!)
   const coalVeins = buildCoalVeins(scene);
 
   const dummy = new THREE.Object3D();
@@ -165,6 +173,7 @@ export function populateWorldProps(
     ferrisWheel,
     crowdMesh,
     crowdBaseTransforms,
+    collision,
     update(time: number, dt: number) {
       ferrisWheel.rotation.z += dt * 0.28;
 
@@ -220,6 +229,7 @@ export function populateWorldProps(
         if (r.smashed) continue;
         if (Math.hypot(r.x - x, r.z - z) < radius + r.sx * 1.1) {
           r.smashed = true;
+          collision.disableCollider(`rock-${i}`);
           dirty = true;
           dummy.position.set(0, -999, 0);
           dummy.scale.set(0.001, 0.001, 0.001);
@@ -318,7 +328,11 @@ function buildCoalVeins(scene: THREE.Scene): CoalVeinNode[] {
   return nodes;
 }
 
-function buildRanchCorral(scene: THREE.Scene, textures: ProceduralTexturePack): void {
+function buildRanchCorral(
+  scene: THREE.Scene,
+  textures: ProceduralTexturePack,
+  collision: CollisionWorld,
+): void {
   const group = new THREE.Group();
   const batch = new MaterialBatcher();
   const cx = LANDMARKS.ranchCorral.x;
@@ -349,7 +363,8 @@ function buildRanchCorral(scene: THREE.Scene, textures: ProceduralTexturePack): 
   const postGeo = new RoundedBoxGeometry(0.32, 1.96, 0.32, 2, 0.03);
   const railGeo = new THREE.BoxGeometry(3.82, 0.14, 0.1);
 
-  const addFenceSpan = (x1: number, z1: number, x2: number, z2: number) => {
+  const addFenceSpan = (id: string, x1: number, z1: number, x2: number, z2: number) => {
+    collision.addWallSegment(id, x1, z1, x2, z2, 0.52);
     const dist = Math.hypot(x2 - x1, z2 - z1);
     const steps = Math.max(1, Math.round(dist / 3.7));
     const angle = Math.atan2(x2 - x1, z2 - z1);
@@ -375,21 +390,22 @@ function buildRanchCorral(scene: THREE.Scene, textures: ProceduralTexturePack): 
     }
   };
 
-  addFenceSpan(cx - halfW, cz + halfD, cx + halfW, cz + halfD);
-  addFenceSpan(cx - halfW, cz - halfD, cx - halfW, cz + halfD);
-  addFenceSpan(cx + halfW, cz - halfD, cx + halfW, cz + halfD);
-  addFenceSpan(cx - halfW, cz - halfD, cx - 7, cz - halfD);
-  addFenceSpan(cx + 7, cz - halfD, cx + halfW, cz - halfD);
+  addFenceSpan('ranch-fence-south', cx - halfW, cz + halfD, cx + halfW, cz + halfD);
+  addFenceSpan('ranch-fence-west', cx - halfW, cz - halfD, cx - halfW, cz + halfD);
+  addFenceSpan('ranch-fence-east', cx + halfW, cz - halfD, cx + halfW, cz + halfD);
+  addFenceSpan('ranch-fence-north-l', cx - halfW, cz - halfD, cx - 7, cz - halfD);
+  addFenceSpan('ranch-fence-north-r', cx + 7, cz - halfD, cx + halfW, cz - halfD);
   postGeo.dispose();
   railGeo.dispose();
 
-  // Grand Western Timber Ranch Archway with diagonal knee-braces!
+  // Grand Western Timber Ranch Archway with diagonal knee-braces! (14m wide open ride-through entrance!)
   const archX = cx;
   const archZ = cz - halfD;
   const archY = getTerrainHeight(archX, archZ);
   const pillarGeo = new RoundedBoxGeometry(0.68, 7.8, 0.68, 2, 0.05);
   const braceGeo = new THREE.BoxGeometry(0.32, 2.4, 0.32);
   for (const sx of [-7, 7]) {
+    collision.addCircle(`ranch-arch-pillar-${sx > 0 ? 'r' : 'l'}`, archX + sx, archZ, 0.65, false);
     batch.add(pillarGeo, woodMat, { pos: [archX + sx, archY + 3.9, archZ], castShadow: true });
     batch.add(braceGeo, woodMat, {
       pos: [archX + sx - Math.sign(sx) * 0.9, archY + 6.4, archZ],
@@ -411,97 +427,108 @@ function buildRanchCorral(scene: THREE.Scene, textures: ProceduralTexturePack): 
   signMesh.position.set(archX, archY + 8.65, archZ);
   group.add(signMesh);
 
-  // Authentic Western Engine Roundhouse Gambrel Barn (with X-braced sliding doors & hayloft!)
+  // Authentic Western Engine Roundhouse Gambrel Barn (Blender 5.0 `.glb` + Solid Building Hitbox!)
   const barnX = cx - 33;
   const barnZ = cz + 5;
   const barnY = getTerrainHeight(barnX, barnZ);
+  collision.addBox('ranch-barn', barnX, barnZ, 6.75, 8.95, 0);
 
-  const barnBody = new RoundedBoxGeometry(13.2, 6.8, 17.5, 2, 0.08);
-  batch.add(barnBody, barnRedMat, {
-    pos: [barnX, barnY + 3.4, barnZ],
-    castShadow: true,
-    receiveShadow: true,
-  });
-  barnBody.dispose();
+  const studioBarn = getStudioModelClone('ranch_barn');
+  if (studioBarn) {
+    studioBarn.position.set(barnX, barnY, barnZ);
+    group.add(studioBarn);
+  } else {
+    const barnBody = new RoundedBoxGeometry(13.2, 6.8, 17.5, 2, 0.08);
+    batch.add(barnBody, barnRedMat, {
+      pos: [barnX, barnY + 3.4, barnZ],
+      castShadow: true,
+      receiveShadow: true,
+    });
+    barnBody.dispose();
 
-  const gambrelRoof = createGambrelRoofGeo(13.6, 17.8, 5.4);
-  batch.add(gambrelRoof, roofMat, { pos: [barnX, barnY + 6.65, barnZ], castShadow: true });
-  gambrelRoof.dispose();
+    const gambrelRoof = createGambrelRoofGeo(13.6, 17.8, 5.4);
+    batch.add(gambrelRoof, roofMat, { pos: [barnX, barnY + 6.65, barnZ], castShadow: true });
+    gambrelRoof.dispose();
 
-  // White timber corner trim + X-braced double sliding engine doors + iron sliding rail!
-  const cornerTrim = new THREE.BoxGeometry(0.42, 6.9, 0.42);
-  for (const sx of [-6.55, 6.55]) {
-    for (const sz of [-8.7, 8.7]) {
-      batch.add(cornerTrim, trimMat, { pos: [barnX + sx, barnY + 3.45, barnZ + sz] });
+    const cornerTrim = new THREE.BoxGeometry(0.42, 6.9, 0.42);
+    for (const sx of [-6.55, 6.55]) {
+      for (const sz of [-8.7, 8.7]) {
+        batch.add(cornerTrim, trimMat, { pos: [barnX + sx, barnY + 3.45, barnZ + sz] });
+      }
     }
-  }
-  cornerTrim.dispose();
+    cornerTrim.dispose();
 
-  const doorPanel = new RoundedBoxGeometry(0.28, 5.2, 5.6, 2, 0.04);
-  batch.add(doorPanel, barnRedMat, { pos: [barnX + 6.62, barnY + 2.6, barnZ] });
-  doorPanel.dispose();
-  const doorFrame = new THREE.BoxGeometry(0.32, 0.24, 5.8);
-  for (const dy of [0.15, 5.15]) {
-    batch.add(doorFrame, trimMat, { pos: [barnX + 6.66, barnY + dy, barnZ] });
+    const doorPanel = new RoundedBoxGeometry(0.28, 5.2, 5.6, 2, 0.04);
+    batch.add(doorPanel, barnRedMat, { pos: [barnX + 6.62, barnY + 2.6, barnZ] });
+    doorPanel.dispose();
+    const doorFrame = new THREE.BoxGeometry(0.32, 0.24, 5.8);
+    for (const dy of [0.15, 5.15]) {
+      batch.add(doorFrame, trimMat, { pos: [barnX + 6.66, barnY + dy, barnZ] });
+    }
+    doorFrame.dispose();
+    const doorRail = new THREE.BoxGeometry(0.18, 0.16, 10.6);
+    batch.add(doorRail, ironMat, { pos: [barnX + 6.8, barnY + 5.45, barnZ] });
+    doorRail.dispose();
+    const xBar = new THREE.BoxGeometry(0.34, 0.2, 6.6);
+    batch.add(xBar, trimMat, { pos: [barnX + 6.68, barnY + 2.65, barnZ], rot: [0.76, 0, 0] });
+    batch.add(xBar, trimMat, { pos: [barnX + 6.68, barnY + 2.65, barnZ], rot: [-0.76, 0, 0] });
+    xBar.dispose();
   }
-  doorFrame.dispose();
-  const doorRail = new THREE.BoxGeometry(0.18, 0.16, 10.6);
-  batch.add(doorRail, ironMat, { pos: [barnX + 6.8, barnY + 5.45, barnZ] });
-  doorRail.dispose();
-  const xBar = new THREE.BoxGeometry(0.34, 0.2, 6.6);
-  batch.add(xBar, trimMat, { pos: [barnX + 6.68, barnY + 2.65, barnZ], rot: [0.76, 0, 0] });
-  batch.add(xBar, trimMat, { pos: [barnX + 6.68, barnY + 2.65, barnZ], rot: [-0.76, 0, 0] });
-  xBar.dispose();
 
-  // Classic Banded Railroad Wooden Water Tower with X-bracing, iron hoops, ladder & hinged spout!
+  // Classic Banded Railroad Wooden Water Tower (Blender 5.0 `.glb` + Solid Footing Hitbox!)
   const wtX = cx + 30;
   const wtZ = cz + 6;
   const wtY = getTerrainHeight(wtX, wtZ);
-  const legGeo = new THREE.BoxGeometry(0.42, 7.0, 0.42);
-  const legCoords: [number, number][] = [
-    [-1.7, -1.7],
-    [1.7, -1.7],
-    [-1.7, 1.7],
-    [1.7, 1.7],
-  ];
-  for (const [lx, lz] of legCoords) {
-    batch.add(legGeo, woodMat, { pos: [wtX + lx, wtY + 3.5, wtZ + lz], castShadow: true });
+  collision.addCircle('ranch-water-tower', wtX, wtZ, 3.05, false);
+
+  const studioWaterTower = getStudioModelClone('water_tower');
+  if (studioWaterTower) {
+    studioWaterTower.position.set(wtX, wtY, wtZ);
+    group.add(studioWaterTower);
+  } else {
+    const legGeo = new THREE.BoxGeometry(0.42, 7.0, 0.42);
+    const legCoords: [number, number][] = [
+      [-1.7, -1.7],
+      [1.7, -1.7],
+      [-1.7, 1.7],
+      [1.7, 1.7],
+    ];
+    for (const [lx, lz] of legCoords) {
+      batch.add(legGeo, woodMat, { pos: [wtX + lx, wtY + 3.5, wtZ + lz], castShadow: true });
+    }
+    legGeo.dispose();
+
+    const braceH = new THREE.BoxGeometry(3.6, 0.24, 0.24);
+    for (const by of [2.4, 5.2]) {
+      batch.add(braceH, woodMat, { pos: [wtX, wtY + by, wtZ - 1.7] });
+      batch.add(braceH, woodMat, { pos: [wtX, wtY + by, wtZ + 1.7] });
+      batch.add(braceH, woodMat, { pos: [wtX - 1.7, wtY + by, wtZ], rot: [0, Math.PI / 2, 0] });
+      batch.add(braceH, woodMat, { pos: [wtX + 1.7, wtY + by, wtZ], rot: [0, Math.PI / 2, 0] });
+    }
+    braceH.dispose();
+
+    const tankGeo = new THREE.CylinderGeometry(2.75, 2.8, 4.4, 20);
+    batch.add(tankGeo, woodMat, { pos: [wtX, wtY + 8.9, wtZ], castShadow: true });
+    tankGeo.dispose();
+
+    const hoopGeo = new THREE.TorusGeometry(2.8, 0.055, 6, 22);
+    for (const hy of [7.1, 7.8, 8.6, 9.5, 10.5]) {
+      batch.add(hoopGeo, ironMat, { pos: [wtX, wtY + hy, wtZ], rot: [Math.PI / 2, 0, 0] });
+    }
+    hoopGeo.dispose();
+
+    const tankRoof = new THREE.ConeGeometry(3.3, 2.2, 20);
+    batch.add(tankRoof, roofMat, { pos: [wtX, wtY + 12.15, wtZ], castShadow: true });
+    tankRoof.dispose();
+
+    const spoutGeo = new THREE.CylinderGeometry(0.24, 0.42, 3.6, 10);
+    batch.add(spoutGeo, ironMat, {
+      pos: [wtX - 3.6, wtY + 7.2, wtZ],
+      rot: [0, 0, Math.PI * 0.36],
+      castShadow: true,
+    });
+    spoutGeo.dispose();
   }
-  legGeo.dispose();
-
-  // Cross-bracing beams between water tower trestle legs
-  const braceH = new THREE.BoxGeometry(3.6, 0.24, 0.24);
-  for (const by of [2.4, 5.2]) {
-    batch.add(braceH, woodMat, { pos: [wtX, wtY + by, wtZ - 1.7] });
-    batch.add(braceH, woodMat, { pos: [wtX, wtY + by, wtZ + 1.7] });
-    batch.add(braceH, woodMat, { pos: [wtX - 1.7, wtY + by, wtZ], rot: [0, Math.PI / 2, 0] });
-    batch.add(braceH, woodMat, { pos: [wtX + 1.7, wtY + by, wtZ], rot: [0, Math.PI / 2, 0] });
-  }
-  braceH.dispose();
-
-  // Wooden stave water tank + 5 wrought-iron tension hoops + conical roof + iron locomotive water spout!
-  const tankGeo = new THREE.CylinderGeometry(2.75, 2.8, 4.4, 20);
-  batch.add(tankGeo, woodMat, { pos: [wtX, wtY + 8.9, wtZ], castShadow: true });
-  tankGeo.dispose();
-
-  const hoopGeo = new THREE.TorusGeometry(2.8, 0.055, 6, 22);
-  for (const hy of [7.1, 7.8, 8.6, 9.5, 10.5]) {
-    batch.add(hoopGeo, ironMat, { pos: [wtX, wtY + hy, wtZ], rot: [Math.PI / 2, 0, 0] });
-  }
-  hoopGeo.dispose();
-
-  const tankRoof = new THREE.ConeGeometry(3.3, 2.2, 20);
-  batch.add(tankRoof, roofMat, { pos: [wtX, wtY + 12.15, wtZ], castShadow: true });
-  tankRoof.dispose();
-
-  // Hinged tapered iron water delivery spout pointing toward corral!
-  const spoutGeo = new THREE.CylinderGeometry(0.24, 0.42, 3.6, 10);
-  batch.add(spoutGeo, ironMat, {
-    pos: [wtX - 3.6, wtY + 7.2, wtZ],
-    rot: [0, 0, Math.PI * 0.36],
-    castShadow: true,
-  });
-  spoutGeo.dispose();
 
   batch.flushInto(group);
 
@@ -524,6 +551,7 @@ function buildRanchCorral(scene: THREE.Scene, textures: ProceduralTexturePack): 
 function buildCountyFairgrounds(
   scene: THREE.Scene,
   textures: ProceduralTexturePack,
+  collision: CollisionWorld,
 ): {
   ferrisWheel: THREE.Group;
   crowdMesh: THREE.InstancedMesh;
@@ -574,6 +602,7 @@ function buildCountyFairgrounds(
       const z1 = cz + Math.sin(a1) * rz;
       const y0 = getTerrainHeight(x0, z0);
 
+      collision.addWallSegment(`fair-fence-${offset > 0 ? 'out' : 'in'}-${i}`, x0, z0, x1, z1, 0.42);
       staticBatch.add(postGeo, whiteFenceMat, { pos: [x0, y0 + 0.78, z0], castShadow: true });
 
       const len = Math.hypot(x1 - x0, z1 - z0);
@@ -616,6 +645,7 @@ function buildCountyFairgrounds(
 
   const gantryPillar = new RoundedBoxGeometry(0.68, 9.8, 0.68, 2, 0.05);
   for (const sz of [-FAIR_OVAL.halfWidth - 0.9, FAIR_OVAL.halfWidth + 0.9]) {
+    collision.addCircle(`fair-gantry-${sz > 0 ? 's' : 'n'}`, startX, startZ + sz, 0.72, false);
     staticBatch.add(gantryPillar, redRoofMat, { pos: [startX, startY + 4.9, startZ + sz], castShadow: true });
   }
   gantryPillar.dispose();
@@ -633,10 +663,11 @@ function buildCountyFairgrounds(
   fairBanner.position.set(startX, startY + 9.5, startZ);
   group.add(fairBanner);
 
-  // Red-Roofed Elevated Announcer Booth (with deck railing & overhanging hip roof!)
+  // Red-Roofed Elevated Announcer Booth (with deck railing, overhanging hip roof & solid hitbox!)
   const boothX = cx + 22;
   const boothZ = cz - FAIR_OVAL.rz - 18;
   const boothY = getTerrainHeight(boothX, boothZ);
+  collision.addBox('fair-booth', boothX, boothZ, 3.0, 3.0, 0);
   const boothLeg = new THREE.BoxGeometry(0.38, 5.6, 0.38);
   for (const [lx, lz] of [
     [-2.2, -2.2],
@@ -658,8 +689,9 @@ function buildCountyFairgrounds(
   });
   boothRoof.dispose();
 
-  // Covered Timber Grandstands with Roof Trusses + Striped Carnival Fascia!
+  // Covered Timber Grandstands with Roof Trusses + Striped Carnival Fascia + Solid Hitbox!
   const standZ = cz - FAIR_OVAL.rz - 17;
+  collision.addBox('fair-grandstand', cx - 18, standZ - 3.6, 36.8, 4.9, 0);
   const benchGeo = new RoundedBoxGeometry(72, 0.78, 1.55, 2, 0.04);
   for (let tier = 0; tier < 5; tier++) {
     staticBatch.add(benchGeo, woodMat, {
@@ -728,6 +760,13 @@ function buildCountyFairgrounds(
   const fwLegGeo = new THREE.CylinderGeometry(0.36, 0.5, 24.5, 10);
   for (const dz of [-2.8, 2.8]) {
     for (const dir of [-1, 1]) {
+      collision.addCircle(
+        `fair-ferris-leg-${dz > 0 ? 's' : 'n'}-${dir > 0 ? 'e' : 'w'}`,
+        fwX + dir * 5.2,
+        fwZ + dz,
+        1.05,
+        false,
+      );
       staticBatch.add(fwLegGeo, steelMat, {
         pos: [fwX + dir * 5.2, fwY + 11.2, fwZ + dz],
         rot: [0, 0, dir * 0.24],
@@ -906,7 +945,84 @@ function createStratifiedBoulderGeometry(): THREE.BufferGeometry {
   return geo;
 }
 
-function buildFoliageAndRocks(scene: THREE.Scene): {
+/**
+ * Places 3 monumental Blender 5.0 ride-through Natural Sandstone Arches across the frontier.
+ * Registers solid left/right base pillar hitboxes while leaving the ~18m center arch completely ride-through!
+ */
+function buildMonumentArches(scene: THREE.Scene, collision: CollisionWorld): { x: number; z: number }[] {
+  const specs = [
+    { id: 'arch-river', x: -108, z: 40, yaw: Math.PI * 0.5, scale: 1.0 },
+    { id: 'arch-mesa', x: 58, z: -210, yaw: 0.08, scale: 1.05 },
+    { id: 'arch-savanna', x: 215, z: -62, yaw: Math.PI * 0.48, scale: 1.0 },
+  ];
+
+  // UV-free 3D world-Y fractured red-rock sandstone shader matching our Monument Valley mesas!
+  const archMat = new THREE.MeshStandardMaterial({
+    color: '#b85b35',
+    roughness: 0.93,
+    metalness: 0.03,
+    flatShading: true,
+  });
+  archMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vArchPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvArchPos = position;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vArchPos;')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         float warp = sin(vArchPos.x * 0.34 + vArchPos.z * 0.28) * 0.95 + cos(vArchPos.x * 0.9 - vArchPos.z * 0.7) * 0.35;
+         float yBand = vArchPos.y + warp * 0.45;
+         float strata = sin(yBand * 1.15) * 0.5 + 0.5;
+         float thinSeam = sin(yBand * 3.8 + warp) * 0.5 + 0.5;
+         float grit = sin(vArchPos.x * 3.7 + vArchPos.y * 5.1) * cos(vArchPos.z * 4.3 - vArchPos.y * 2.9) * 0.5 + 0.5;
+         vec3 ochre = vec3(0.76, 0.45, 0.28);
+         vec3 terracotta = vec3(0.56, 0.23, 0.13);
+         vec3 ironSeam = vec3(0.32, 0.14, 0.09);
+         vec3 rockCol = mix(terracotta, ochre, strata * 0.72 + grit * 0.18);
+         rockCol = mix(rockCol, ironSeam, (thinSeam * thinSeam * thinSeam) * 0.48);
+         float baseDirt = 1.0 - smoothstep(0.0, 4.5, vArchPos.y);
+         rockCol = mix(rockCol, vec3(0.46, 0.28, 0.17), baseDirt * 0.36);
+         diffuseColor.rgb = rockCol;`,
+      );
+  };
+
+  for (const a of specs) {
+    const clone = getStudioModelClone('sandstone_arch');
+    if (clone) {
+      clone.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          m.material = archMat;
+          m.castShadow = true;
+          m.receiveShadow = true;
+        }
+      });
+      const y = getTerrainHeight(a.x, a.z);
+      clone.position.set(a.x, y - 0.6, a.z);
+      clone.rotation.y = a.yaw;
+      clone.scale.setScalar(a.scale);
+      scene.add(clone);
+    }
+
+    // Solid base pillar circle colliders at local x = ±13.5 * scale, keeping the 18m center wide open!
+    for (const side of [-1, 1]) {
+      const lx = side * 13.5 * a.scale;
+      const px = a.x + lx * Math.cos(a.yaw);
+      const pz = a.z - lx * Math.sin(a.yaw);
+      collision.addCircle(`${a.id}-pillar-${side > 0 ? 'r' : 'l'}`, px, pz, 4.5 * a.scale, false);
+    }
+  }
+
+  return specs.map((s) => ({ x: s.x, z: s.z }));
+}
+
+function buildFoliageAndRocks(
+  scene: THREE.Scene,
+  collision: CollisionWorld,
+  archCoords: { x: number; z: number }[],
+): {
   rocksMesh: THREE.InstancedMesh;
   rockRecords: RockRecord[];
 } {
@@ -923,13 +1039,17 @@ function buildFoliageAndRocks(scene: THREE.Scene): {
   const rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 });
 
   const sageSpots: { x: number; y: number; z: number; s: number; rot: number }[] = [];
+  const cactusSpots: { x: number; y: number; z: number; s: number; rot: number }[] = [];
   const rockRecords: RockRecord[] = [];
 
   const canPlaceFoliage = (x: number, z: number): boolean => {
     const oval = getFairOvalTrackDistance(x, z);
     if (Math.hypot(x - FAIR_OVAL.cx, z - FAIR_OVAL.cz) < 105 || oval.onTrack) return false;
-    if (Math.hypot(x - LANDMARKS.ranchCorral.x, z - LANDMARKS.ranchCorral.z) < 34) return false;
-    if (Math.abs(x - getRiverCenterX(z)) < getRiverHalfWidth(z) + 4) return false;
+    if (Math.hypot(x - LANDMARKS.ranchCorral.x, z - LANDMARKS.ranchCorral.z) < 42) return false;
+    if (Math.abs(x - getRiverCenterX(z)) < getRiverHalfWidth(z) + 5) return false;
+    for (const a of archCoords) {
+      if (Math.hypot(x - a.x, z - a.z) < 26) return false;
+    }
     return true;
   };
 
@@ -958,7 +1078,7 @@ function buildFoliageAndRocks(scene: THREE.Scene): {
       if (
         slope < 40 &&
         rockRecords.length < 380 &&
-        Math.hypot(x - LANDMARKS.spawn.x, z - LANDMARKS.spawn.z) > 26
+        Math.hypot(x - LANDMARKS.spawn.x, z - LANDMARKS.spawn.z) > 28
       ) {
         rockRecords.push({
           x,
@@ -971,6 +1091,13 @@ function buildFoliageAndRocks(scene: THREE.Scene): {
           smashed: false,
         });
       }
+    } else if (
+      slope < 18 &&
+      cactusSpots.length < 160 &&
+      rand() < 0.24 &&
+      Math.hypot(x - LANDMARKS.spawn.x, z - LANDMARKS.spawn.z) > 30
+    ) {
+      cactusSpots.push({ x, y: y - 0.12, z, s: 0.8 + rand() * 0.65, rot: rand() * Math.PI * 2 });
     } else if (slope < 22 && sageSpots.length < 820) {
       sageSpots.push({ x, y: y - 0.05, z, s: 0.65 + rand() * 1.0, rot: rand() * Math.PI * 2 });
     }
@@ -994,6 +1121,32 @@ function buildFoliageAndRocks(scene: THREE.Scene): {
   if (sageMesh.instanceColor) sageMesh.instanceColor.needsUpdate = true;
   scene.add(sageMesh);
 
+  // 160 Instanced Blender 5.0 Pleated Sonoran Saguaro Cacti (1 single GPU draw call + solid trunk hitboxes!)
+  const cactusGeo = getStudioModelGeometry('saguaro_cactus');
+  if (cactusGeo && cactusSpots.length > 0) {
+    const cactusMat = new THREE.MeshStandardMaterial({
+      color: '#4b7438',
+      roughness: 0.85,
+      metalness: 0.02,
+    });
+    const cactusMesh = new THREE.InstancedMesh(cactusGeo, cactusMat, cactusSpots.length);
+    cactusMesh.castShadow = true;
+    cactusMesh.receiveShadow = true;
+    cactusSpots.forEach((sp, idx) => {
+      dummy.position.set(sp.x, sp.y, sp.z);
+      dummy.scale.set(sp.s, sp.s * (0.9 + (idx % 3) * 0.12), sp.s);
+      dummy.rotation.set(0, sp.rot, 0);
+      dummy.updateMatrix();
+      cactusMesh.setMatrixAt(idx, dummy.matrix);
+      c.set('#ffffff').offsetHSL((rand() - 0.5) * 0.04, 0, (rand() - 0.5) * 0.12);
+      cactusMesh.setColorAt(idx, c);
+      collision.addCircle(`cactus-${idx}`, sp.x, sp.z, 0.55 * sp.s, false);
+    });
+    cactusMesh.instanceMatrix.needsUpdate = true;
+    if (cactusMesh.instanceColor) cactusMesh.instanceColor.needsUpdate = true;
+    scene.add(cactusMesh);
+  }
+
   const rocksMesh = new THREE.InstancedMesh(rockGeo, rockMat, rockRecords.length);
   rocksMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   rocksMesh.castShadow = true;
@@ -1006,6 +1159,8 @@ function buildFoliageAndRocks(scene: THREE.Scene): {
     rocksMesh.setMatrixAt(idx, dummy.matrix);
     c.set('#f6eee8').offsetHSL((rand() - 0.5) * 0.02, 0, (rand() - 0.5) * 0.1);
     rocksMesh.setColorAt(idx, c);
+    // Register smashable solid boulder collider (blocks normal trains & cowboys; Giants smash & disable!)
+    collision.addCircle(`rock-${idx}`, r.x, r.z, Math.max(r.sx, r.sz) * 1.48, true);
   });
   rocksMesh.instanceMatrix.needsUpdate = true;
   if (rocksMesh.instanceColor) rocksMesh.instanceColor.needsUpdate = true;

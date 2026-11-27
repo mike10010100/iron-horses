@@ -511,6 +511,51 @@ export class SteamAudioEngine {
     crunch.stop(now + 0.3);
   }
 
+  /** Heavy cast-iron thud + metallic resonance clank on locomotive-to-locomotive or obstacle impacts */
+  playMetalBump(intensity = 0.7): void {
+    if (this.muted) return;
+    this.unlock();
+    if (!this.ctx || !this.dryBus || !this.reverbSend || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const amp = Math.max(0.2, Math.min(1.0, intensity));
+
+    // Low iron chassis impact thud
+    const thud = this.ctx.createOscillator();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(118, now);
+    thud.frequency.exponentialRampToValueAtTime(38, now + 0.14);
+    const tg = this.ctx.createGain();
+    tg.gain.setValueAtTime(0.14 * amp, now);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    thud.connect(tg);
+    tg.connect(this.dryBus);
+    thud.start(now);
+    thud.stop(now + 0.18);
+
+    // Resonant forged-steel buffer clank (two inharmonic metallic partials)
+    for (const [hz, dur, vol] of [
+      [540, 0.18, 0.048],
+      [1190, 0.11, 0.028],
+    ] as const) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'square';
+      osc.frequency.value = hz * (0.95 + Math.random() * 0.1);
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = hz;
+      bp.Q.value = 4.2;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(vol * amp, now);
+      g.gain.exponentialRampToValueAtTime(0.0005, now + dur);
+      osc.connect(bp);
+      bp.connect(g);
+      g.connect(this.dryBus);
+      g.connect(this.reverbSend);
+      osc.start(now);
+      osc.stop(now + dur + 0.02);
+    }
+  }
+
   /** Triumphant Western brass fanfare on tame, hybrid birth, upgrade, or race finish */
   playSuccessFanfare(): void {
     if (this.muted) return;
