@@ -861,16 +861,16 @@ export class IronHorsesEngine {
     this.boilerWater = Math.max(0, this.boilerWater - 4 * burn);
     this.audio.playWhistle(genome.whistlePitch, 0.72);
     const tip = this.mountVisual.getWorldSmokestackTip(this.tmpVecA);
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 4; i++) {
       this.particles.emit(
         'steam',
-        tip.x + (Math.random() - 0.5) * 0.4,
-        tip.y,
-        tip.z + (Math.random() - 0.5) * 0.4,
+        tip.x + (Math.random() - 0.5) * 0.3,
+        tip.y + 0.15,
+        tip.z + (Math.random() - 0.5) * 0.3,
         (Math.random() - 0.5) * 1.4,
-        3.5 + Math.random() * 2.0,
+        5.0 + Math.random() * 2.0,
         (Math.random() - 0.5) * 1.4,
-        genome.scale * 1.25,
+        genome.scale * 0.95,
       );
     }
   }
@@ -2636,20 +2636,29 @@ export class IronHorsesEngine {
       this.wheelTracks.stamp(this.mountX, this.mountZ, this.mountYaw + this.driftAngle * 0.4, genome.scale);
     }
 
-    // Lush continuous overlapping graphic-novel cumulus steam curl (never spaced-out cotton balls!)
-    this.mountSteamTimer += dt * (7.2 + Math.abs(this.mountSpeed) * 0.65 + (inSweetSpot ? 3.2 : 0));
+    // Graceful, unobtrusive steam plume: dainty simmering wisps at idle; brisk high-rising vapor ribbon when galloping!
+    const absMountSpd = Math.abs(this.mountSpeed);
+    const steamRate =
+      absMountSpd < 1.0 ? 2.4 : 4.2 + Math.min(4.5, absMountSpd * 0.22) + (inSweetSpot ? 2.0 : 0);
+    this.mountSteamTimer += dt * steamRate;
     if (this.mountSteamTimer >= 1) {
       this.mountSteamTimer -= 1;
       const tip = this.mountVisual.getWorldSmokestackTip(this.tmpVecB);
+      // Slight cross-axis drift so puffs arch gracefully up & clear of the wrangler's hat and camera sightline!
+      const sideX = Math.cos(this.mountYaw);
+      const sideZ = -Math.sin(this.mountYaw);
+      const puffScale =
+        genome.scale *
+        (this.mountBoostTimer > 0 ? 1.05 : inSweetSpot ? 0.92 : absMountSpd < 1.0 ? 0.58 : 0.78);
       this.particles.emit(
-        inSweetSpot && Math.random() < 0.16 ? 'surge' : 'steam',
-        tip.x + (Math.random() - 0.5) * 0.25,
-        tip.y,
-        tip.z + (Math.random() - 0.5) * 0.25,
-        -fwdX * Math.abs(this.mountSpeed) * 0.16 + (Math.random() - 0.5) * 0.85,
-        2.1 + Math.abs(this.mountSpeed) * 0.05 + Math.random() * 0.45,
-        -fwdZ * Math.abs(this.mountSpeed) * 0.16 + (Math.random() - 0.5) * 0.85,
-        genome.scale * (this.mountBoostTimer > 0 ? 1.45 : inSweetSpot ? 1.25 : 1.08),
+        inSweetSpot && Math.random() < 0.2 ? 'surge' : 'steam',
+        tip.x + (Math.random() - 0.5) * 0.18,
+        tip.y + 0.12,
+        tip.z + (Math.random() - 0.5) * 0.18,
+        -fwdX * Math.min(4.2, absMountSpd * 0.12) + sideX * 1.15 + (Math.random() - 0.5) * 0.55,
+        4.6 + Math.min(2.0, absMountSpd * 0.08) + Math.random() * 0.75,
+        -fwdZ * Math.min(4.2, absMountSpd * 0.12) + sideZ * 1.15 + (Math.random() - 0.5) * 0.55,
+        puffScale,
       );
       if (inSweetSpot && Math.random() < 0.4) {
         this.particles.emit(
@@ -2927,19 +2936,19 @@ export class IronHorsesEngine {
 
   private emitTrainSteam(t: WildTrainEntity, dt: number): void {
     const isSurging = this.lassoTargetId === t.id && t.rodeoPhase === 'surging';
-    t.steamTimer += dt * (t.isGiant ? 9.5 : isSurging ? 13.0 : t.aiState === 'roped' ? 10.0 : 7.2);
+    t.steamTimer += dt * (t.isGiant ? 6.0 : isSurging ? 8.2 : t.aiState === 'roped' ? 6.2 : 3.8);
     if (t.steamTimer >= 1) {
       t.steamTimer -= 1;
       const tip = t.visual.getWorldSmokestackTip(this.tmpVecA);
       this.particles.emit(
         isSurging ? 'surge' : 'steam',
-        tip.x + (Math.random() - 0.5) * 0.25,
-        tip.y,
-        tip.z + (Math.random() - 0.5) * 0.25,
-        -Math.sin(t.yaw) * t.speed * 0.18 + (Math.random() - 0.5) * 0.9,
-        (t.isGiant ? 3.4 : isSurging ? 3.1 : 2.0) + Math.random() * 0.6,
-        -Math.cos(t.yaw) * t.speed * 0.18 + (Math.random() - 0.5) * 0.9,
-        t.genome.scale * (isSurging ? 1.5 : t.aiState === 'roped' ? 1.32 : 1.1),
+        tip.x + (Math.random() - 0.5) * 0.2,
+        tip.y + 0.1,
+        tip.z + (Math.random() - 0.5) * 0.2,
+        -Math.sin(t.yaw) * Math.min(4.0, t.speed * 0.12) + (Math.random() - 0.5) * 0.65,
+        (t.isGiant ? 5.2 : isSurging ? 4.8 : 3.8) + Math.random() * 0.7,
+        -Math.cos(t.yaw) * Math.min(4.0, t.speed * 0.12) + (Math.random() - 0.5) * 0.65,
+        t.genome.scale * (isSurging ? 1.05 : t.aiState === 'roped' ? 0.92 : 0.72),
       );
     }
     if (isInWater(t.x, t.z) && t.speed > 3 && Math.random() < 0.25) {

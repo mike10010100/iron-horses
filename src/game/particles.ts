@@ -42,8 +42,9 @@ const MAX_SOLID = 460;
 const MAX_PUFFS = 820;
 
 /**
- * Generates a crisp hand-inked Wind Waker / Sable / Ghibli graphic-novel cumulus puff silhouette!
- * Replaces blurry white cotton-ball circles with bold, overlapping illustrated cloud puffs with warm sepia contour.
+ * Generates an airy, hand-inked Ghibli / Breath of the Wild stylized steam wisp sprite:
+ * Crisp overlapping cloud lobes with a delicate soft-feathered edge and whisper-light sepia contour
+ * so plumes read cleanly as graphic-novel vapor without ever forming opaque visual walls!
  */
 function createCumulusPuffTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -53,26 +54,30 @@ function createCumulusPuffTexture(): THREE.CanvasTexture {
   ctx.clearRect(0, 0, 128, 128);
 
   const puffs: [number, number, number][] = [
-    [64, 68, 34],
-    [40, 62, 26],
-    [88, 60, 26],
-    [52, 44, 24],
-    [76, 44, 22],
-    [46, 82, 20],
-    [80, 82, 20],
+    [64, 66, 30],
+    [42, 62, 23],
+    [86, 60, 23],
+    [53, 45, 21],
+    [76, 46, 20],
+    [48, 80, 18],
+    [79, 80, 18],
   ];
 
-  // Subtle warm sepia-ink outer silhouette contour (crisp graphic-novel billow!)
-  ctx.fillStyle = 'rgba(54, 34, 26, 0.85)';
+  // Delicate warm-sepia ink rim (subtle graphic-novel contour, never heavy opaque dark rings)
+  ctx.fillStyle = 'rgba(72, 48, 38, 0.34)';
   for (const [cx, cy, r] of puffs) {
     ctx.beginPath();
-    ctx.arc(cx, cy, r + 3.2, 0, Math.PI * 2);
+    ctx.arc(cx, cy, r + 2.4, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Crisp creamy-white inner cloud mass
-  ctx.fillStyle = 'rgba(255, 255, 255, 1.0)';
+  // Soft painterly creamy-white vapor core (fluffy cumulus silhouette with airy feathered edge!)
   for (const [cx, cy, r] of puffs) {
+    const grad = ctx.createRadialGradient(cx - r * 0.14, cy - r * 0.16, r * 0.18, cx, cy, r);
+    grad.addColorStop(0.0, 'rgba(255, 254, 250, 0.98)');
+    grad.addColorStop(0.68, 'rgba(255, 252, 246, 0.90)');
+    grad.addColorStop(1.0, 'rgba(248, 244, 238, 0.0)');
+    ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fill();
@@ -194,7 +199,7 @@ export class ParticleSystem {
     const puffMat = new THREE.ShaderMaterial({
       uniforms: {
         uMap: { value: cloudTex },
-        uScale: { value: 460.0 },
+        uScale: { value: 360.0 },
       },
       vertexShader: `
         attribute vec3 aColor;
@@ -207,10 +212,13 @@ export class ParticleSystem {
         uniform float uScale;
         void main() {
           vColor = aColor;
-          vAlpha = aAlpha;
           vRot = aRot;
           vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = clamp(aSize * (uScale / max(1.0, -mvPosition.z)), 0.0, 240.0);
+          float viewDist = max(0.5, -mvPosition.z);
+          // Smoothly dissolve puffs drifting close to the camera lens so smoke NEVER blocks your wrangler or sightline!
+          float camFade = smoothstep(5.5, 14.5, viewDist);
+          vAlpha = aAlpha * camFade;
+          gl_PointSize = clamp(aSize * (uScale / viewDist), 0.0, 118.0);
           gl_Position = projectionMatrix * mvPosition;
         }
       `,
@@ -227,20 +235,21 @@ export class ParticleSystem {
           float s = sin(vRot);
           vec2 rUv = vec2(p.x * c - p.y * s, p.x * s + p.y * c) + 0.5;
           vec4 tex = texture2D(uMap, rUv);
-          float alpha = tex.a * vAlpha;
-          if (alpha < 0.025) discard;
+          // Fluffy semi-transparent stylized vapor silhouette (never shrinks to a hard pea, never becomes an opaque wall!)
+          float softMask = smoothstep(0.14, 0.62, tex.a);
+          float alpha = softMask * vAlpha;
+          if (alpha < 0.015) discard;
 
-          // Crisp 2-step Wind Waker / Ghibli graphic-novel cel-shaded cumulus puff!
+          // Airy 2-step Wind Waker / Ghibli stylized cel-shaded steam wisp!
           vec2 sp = (gl_PointCoord - 0.5) * 2.0;
           float zNorm = sqrt(max(0.0001, 1.0 - dot(sp, sp)));
           vec3 N = normalize(vec3(sp.x, -sp.y, zNorm));
           vec3 sunL = normalize(vec3(0.45, 0.78, 0.42));
           float ndl = dot(N, sunL) * 0.5 + 0.5;
-          float celBand = smoothstep(0.42, 0.52, ndl);
+          float celBand = smoothstep(0.38, 0.56, ndl);
 
-          vec3 shadowTint = vec3(0.68, 0.65, 0.76); // Warm-cool lavender-umber shadow crescent
-          vec3 litTint = vec3(1.02, 0.96, 0.87);    // Sunlit cream-apricot cloud billow
-          // Preserve subtle dark sepia rim baked into texture edges (tex.rgb)
+          vec3 shadowTint = vec3(0.76, 0.74, 0.82); // Light warm-lavender cloud underside
+          vec3 litTint = vec3(1.02, 0.97, 0.90);    // Sunlit warm cream vapor highlight
           vec3 shaded = clamp(vColor * tex.rgb * mix(shadowTint, litTint, celBand), vec3(0.0), vec3(2.0));
 
           gl_FragColor = vec4(shaded, alpha);
@@ -287,24 +296,24 @@ export class ParticleSystem {
       p.rotSpeed = (Math.random() - 0.5) * 0.85;
 
       if (kind === 'steam') {
-        p.maxAge = 2.1 + Math.random() * 0.9;
-        p.startSize = 3.1 * scale;
-        p.endSize = 11.2 * scale;
+        p.maxAge = 1.5 + Math.random() * 0.45;
+        p.startSize = 1.65 * scale;
+        p.endSize = 4.9 * scale;
         const shade = 0.95 + Math.random() * 0.05;
         p.baseR = shade;
         p.baseG = shade;
         p.baseB = Math.min(1, shade + 0.01);
       } else if (kind === 'surge') {
-        p.maxAge = 1.45 + Math.random() * 0.55;
-        p.startSize = 3.4 * scale;
-        p.endSize = 9.8 * scale;
+        p.maxAge = 1.15 + Math.random() * 0.35;
+        p.startSize = 1.9 * scale;
+        p.endSize = 5.4 * scale;
         p.baseR = 1.05;
-        p.baseG = 0.62;
-        p.baseB = 0.32;
+        p.baseG = 0.64;
+        p.baseB = 0.34;
       } else {
-        p.maxAge = 1.15 + Math.random() * 0.5;
-        p.startSize = 2.6 * scale;
-        p.endSize = 8.4 * scale;
+        p.maxAge = 0.95 + Math.random() * 0.4;
+        p.startSize = 1.75 * scale;
+        p.endSize = 4.9 * scale;
         p.baseR = 0.86;
         p.baseG = 0.62;
         p.baseB = 0.42;
@@ -363,12 +372,12 @@ export class ParticleSystem {
 
       const t = p.age / p.maxAge;
       if (p.kind === 'steam' || p.kind === 'surge') {
-        // Billow smoothly downwind in a continuous overlapping curl instead of rocketing up as separate dots!
-        p.vx += 2.25 * dt;
-        p.vz -= 0.75 * dt;
-        p.vy *= 1 - 0.55 * dt;
-        p.vx *= 1 - 0.35 * dt;
-        p.vz *= 1 - 0.35 * dt;
+        // Rise gracefully clear of the rider's Stetson & drift gently downwind in a light canyon breeze!
+        p.vx += 2.6 * dt;
+        p.vz -= 0.85 * dt;
+        p.vy = p.vy * (1 - 0.65 * dt) + 0.75 * dt;
+        p.vx *= 1 - 0.45 * dt;
+        p.vz *= 1 - 0.45 * dt;
       } else {
         p.vy += 0.35 * dt;
         p.vx *= 1 - 1.3 * dt;
@@ -380,10 +389,10 @@ export class ParticleSystem {
       p.z += p.vz * dt;
       p.rot += p.rotSpeed * dt;
 
-      const size = p.startSize + (p.endSize - p.startSize) * t ** 0.68;
-      const fadeIn = Math.min(1, t * 7.0);
-      const fadeOut = 1 - t ** 1.45;
-      const maxOp = p.kind === 'dust' ? 0.56 : p.kind === 'surge' ? 0.92 : 0.86;
+      const size = p.startSize + (p.endSize - p.startSize) * t ** 0.72;
+      const fadeIn = Math.min(1, t * 8.0);
+      const fadeOut = (1 - t) ** 1.35;
+      const maxOp = p.kind === 'dust' ? 0.38 : p.kind === 'surge' ? 0.62 : 0.5;
 
       this.puffPositions[i * 3] = p.x;
       this.puffPositions[i * 3 + 1] = p.y;
