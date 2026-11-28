@@ -291,6 +291,8 @@ export class IronHorsesEngine {
   private mountVy = 0;
   private mountAirborne = false;
   private prevGroundY = 0;
+  private prevGroundRiseRate = 0;
+  private jumpCooldown = 0;
   private mountPitchTilt = 0;
   private mountRollTilt = 0;
   private camShake = 0;
@@ -1097,8 +1099,23 @@ export class IronHorsesEngine {
       this.mountYaw = dest.yaw;
       this.mountSpeed = 0;
       this.mountY = getTerrainHeight(this.mountX, this.mountZ);
+      this.mountVy = 0;
+      this.mountAirborne = false;
+      this.prevGroundY = this.mountY;
+      this.prevGroundRiseRate = 0;
+      this.jumpCooldown = 0.5;
       this.playerX = dest.x;
       this.playerZ = dest.z;
+      this.alignEntityToTerrain(
+        this.mountVisual.root,
+        this.mountX,
+        this.mountZ,
+        this.mountYaw,
+        0.8,
+        0,
+        this.stable[this.activeMountIndex]?.scale ?? 1,
+        this.mountVisual.tenderGroup,
+      );
     } else {
       this.playerX = dest.x;
       this.playerZ = dest.z;
@@ -1107,6 +1124,10 @@ export class IronHorsesEngine {
       this.mountX = dest.x - 7;
       this.mountZ = dest.z + 7;
       this.mountY = getTerrainHeight(this.mountX, this.mountZ);
+      this.mountVy = 0;
+      this.mountAirborne = false;
+      this.prevGroundY = this.mountY;
+      this.prevGroundRiseRate = 0;
       this.mountVisual.root.position.set(this.mountX, this.mountY, this.mountZ);
     }
 
@@ -2517,28 +2538,54 @@ export class IronHorsesEngine {
 
     // ==================== VERTICAL CANYON JUMP & SUSPENSION PHYSICS ====================
     const groundNow = getTerrainHeight(this.mountX, this.mountZ);
-    const groundDeltaRate = (groundNow - this.prevGroundY) / Math.max(0.008, dt);
+    const groundAhead = getTerrainHeight(this.mountX + fwdX * 3.2, this.mountZ + fwdZ * 3.2);
+    const aheadGrade = (groundAhead - groundNow) / 3.2;
+    const rawRiseRate = (groundNow - this.prevGroundY) / Math.max(0.012, dt);
+    const groundDeltaRate = Math.max(-16, Math.min(16, rawRiseRate));
+    if (this.jumpCooldown > 0) {
+      this.jumpCooldown = Math.max(0, this.jumpCooldown - dt);
+    }
+
     if (!this.mountAirborne) {
-      if (groundDeltaRate > 3.6 && this.mountSpeed > 13 && !waterNow) {
+      // ONLY launch airborne when cresting an actual lip/jump ramp (was climbing fast AND ground ahead drops away!),
+      // NEVER while continuously climbing up a mountainside — eliminates uphill bounce & rapid bump-sound spam!
+      const lipGradeThreshold = stats.cliffGrip >= 60 ? -0.1 : 0.04;
+      const crestingLip =
+        this.jumpCooldown <= 0 &&
+        !waterNow &&
+        this.mountSpeed > 14 &&
+        this.prevGroundRiseRate > 4.2 &&
+        aheadGrade < lipGradeThreshold &&
+        groundDeltaRate < this.prevGroundRiseRate - 2.4;
+
+      if (crestingLip) {
         this.mountAirborne = true;
-        this.mountVy = Math.min(13.5, Math.max(5.8, groundDeltaRate * 1.12));
-        this.mountY = groundNow + 0.12;
+        this.mountVy = Math.min(13.5, Math.max(6.2, this.prevGroundRiseRate * 1.04));
+        this.mountY = groundNow + 0.14;
+        this.jumpCooldown = 0.75;
         this.audio.playSteamVent(0.32);
       } else {
         this.mountY = groundNow;
         this.mountVy = 0;
       }
+      this.prevGroundRiseRate = Math.max(
+        groundDeltaRate,
+        this.prevGroundRiseRate * Math.max(0, 1 - dt * 5.5),
+      );
     } else {
       this.mountVy -= 23.5 * dt;
       this.mountY += this.mountVy * dt;
       if (this.mountY <= groundNow) {
-        const impact = Math.abs(this.mountVy);
+        // Only register a landing thud when genuinely falling downward (never when rising into an incline!)
+        const fallImpact = -this.mountVy;
         this.mountY = groundNow;
         this.mountVy = 0;
         this.mountAirborne = false;
-        if (impact > 4.5) {
-          this.audio.playMetalBump(Math.min(1, impact / 13));
-          this.camShake = Math.max(this.camShake, Math.min(0.42, impact * 0.032));
+        this.prevGroundRiseRate = 0;
+        this.jumpCooldown = Math.max(this.jumpCooldown, 0.55);
+        if (fallImpact > 6.0) {
+          this.audio.playMetalBump(Math.min(1, fallImpact / 14));
+          this.camShake = Math.max(this.camShake, Math.min(0.38, fallImpact * 0.028));
           for (let i = 0; i < 8; i++) {
             const a = (i / 8) * Math.PI * 2;
             this.particles.emit(
@@ -2578,7 +2625,9 @@ export class IronHorsesEngine {
       genome.scale,
       this.mountVisual.tenderGroup,
     );
-    this.mountVisual.root.position.y = this.mountY;
+    if (this.mountAirborne) {
+      this.mountVisual.root.position.y = this.mountY;
+    }
     if (this.mountHopTimer > 0) {
       this.mountHopTimer = Math.max(0, this.mountHopTimer - dt);
       this.mountVisual.root.position.y += Math.abs(Math.sin(this.mountHopTimer * Math.PI * 3.5)) * 1.4;

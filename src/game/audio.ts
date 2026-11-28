@@ -41,6 +41,8 @@ export class SteamAudioEngine {
   private musicEnabled = true;
   private chugAccum = 0;
   private chugBeat = 0;
+  private lastBumpTime = 0;
+  private lastVentTime = 0;
 
   // Interactive Music Sequencer
   private musicMode: 'explore' | 'action' = 'explore';
@@ -241,7 +243,7 @@ export class SteamAudioEngine {
     if (absSpeed < 1.0) return;
 
     const chugsPerSec = Math.min(12.5, 2.4 + (absSpeed * 0.31) / Math.max(0.8, Math.sqrt(scale)));
-    this.chugAccum += dt * chugsPerSec;
+    this.chugAccum = Math.min(1.5, this.chugAccum + dt * chugsPerSec);
     if (this.chugAccum >= 1) {
       this.chugAccum -= 1;
       const accent = this.chugBeat === 0 ? 1.25 : this.chugBeat === 2 ? 1.05 : 0.82;
@@ -303,8 +305,8 @@ export class SteamAudioEngine {
       cf.frequency.value = 1800;
       cf.Q.value = 5.0;
       const cg = this.ctx.createGain();
-      cg.gain.setValueAtTime(0.011 * intensity, now);
-      cg.gain.exponentialRampToValueAtTime(0.0005, now + 0.032);
+      cg.gain.setValueAtTime(0.006 * intensity, now);
+      cg.gain.exponentialRampToValueAtTime(0.0005, now + 0.03);
       clank.connect(cf);
       cf.connect(cg);
       cg.connect(this.dryBus);
@@ -517,6 +519,8 @@ export class SteamAudioEngine {
     this.unlock();
     if (!this.ctx || !this.dryBus || !this.reverbSend || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
+    if (now - this.lastBumpTime < 0.16) return;
+    this.lastBumpTime = now;
     const amp = Math.max(0.2, Math.min(1.0, intensity));
 
     // Low iron chassis impact thud
@@ -598,6 +602,8 @@ export class SteamAudioEngine {
     this.unlock();
     if (!this.ctx || !this.noiseBuffer || !this.dryBus || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
+    if (now - this.lastVentTime < 0.22) return;
+    this.lastVentTime = now;
 
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
