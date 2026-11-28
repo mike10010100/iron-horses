@@ -16,7 +16,9 @@ export type ModelKey =
   | 'juniper_tree'
   | 'hay_bale'
   | 'water_trough'
-  | 'cliff_outcrop';
+  | 'cliff_outcrop'
+  | 'telegraph_pole'
+  | 'tumbleweed';
 
 const MODEL_PATHS: Record<ModelKey, string> = {
   cowboy: './models/cowboy.glb',
@@ -34,6 +36,8 @@ const MODEL_PATHS: Record<ModelKey, string> = {
   hay_bale: './models/hay_bale.glb',
   water_trough: './models/water_trough.glb',
   cliff_outcrop: './models/cliff_outcrop.glb',
+  telegraph_pole: './models/telegraph_pole.glb',
+  tumbleweed: './models/tumbleweed.glb',
 };
 
 const loadedTemplates = new Map<ModelKey, THREE.Group>();

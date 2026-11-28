@@ -196,6 +196,11 @@ export function populateWorldProps(
   // 6. Interactive Anthracite Coal Veins (Meadow seams + Echo Mesa Summit Golden Vein!)
   const coalVeins = buildCoalVeins(scene);
 
+  // 7. Living Frontier Atmosphere: Weathered Telegraph Poles & Sagging Wires, Rolling Tumbleweeds & Soaring Hawks!
+  buildTelegraphLine(scene, textures, collision);
+  const tumbleweeds = buildTumbleweeds(scene, textures);
+  const hawks = buildCirclingHawks(scene, textures);
+
   const dummy = new THREE.Object3D();
 
   return {
@@ -228,6 +233,33 @@ export function populateWorldProps(
           v.crystal.rotation.y += dt * (v.isSummitApex ? 1.8 : 0.9);
           v.crystal.position.y = 2.0 + Math.sin(time * 3 + v.x) * 0.25;
         }
+      }
+
+      // Wind-tossed desert tumbleweeds rolling gently across Redrock Valley!
+      for (const tw of tumbleweeds) {
+        tw.x += tw.vx * dt;
+        tw.z += tw.vz * dt;
+        if (tw.x > 210) tw.x = -120;
+        if (tw.z < -170) tw.z = 120;
+        const gy = Math.max(WATER_LEVEL + 0.1, getTerrainHeight(tw.x, tw.z));
+        const bounce = Math.abs(Math.sin(time * 3.8 + tw.phase)) * 0.42;
+        tw.mesh.position.set(tw.x, gy + 0.65 * tw.scale + bounce, tw.z);
+        tw.mesh.rotation.z -= dt * 2.4;
+        tw.mesh.rotation.x += dt * 1.1;
+      }
+
+      // Red-tailed canyon hawks wheeling lazily overhead in the golden sunset thermals!
+      for (const h of hawks) {
+        const ang = time * h.speed + h.phase;
+        const hx = h.cx + Math.cos(ang) * h.radius;
+        const hz = h.cz + Math.sin(ang) * h.radius;
+        const hy = h.alt + Math.sin(time * 0.9 + h.phase) * 2.8;
+        h.group.position.set(hx, hy, hz);
+        h.group.rotation.y = -ang;
+        h.group.rotation.z = 0.24;
+        const flap = Math.sin(time * 5.2 + h.phase) * 0.18;
+        h.leftWing.rotation.z = flap;
+        h.rightWing.rotation.z = -flap;
       }
     },
     tryHarvestCoal(x: number, z: number, radius: number): CoalVeinHit | null {
@@ -1582,4 +1614,215 @@ function buildFoliageAndRocks(
   scene.add(rocksMesh);
 
   return { rocksMesh, rockRecords };
+}
+
+/**
+ * Weathered wooden Frontier Telegraph Pole line with sagging catenary wires marching alongside
+ * the Homestead & Gorge road — creates strong foreground-to-horizon perspective & speed feel!
+ */
+function buildTelegraphLine(
+  scene: THREE.Scene,
+  textures: ProceduralTexturePack,
+  collision: CollisionWorld,
+): void {
+  const poleCoords: [number, number][] = [
+    [-2, 108],
+    [13, 74],
+    [17, 36],
+    [38, 22],
+    [72, 18],
+    [104, 6],
+    [126, -24],
+    [-22, 26],
+    [-54, 27],
+    [-92, 28],
+  ];
+
+  const toonGrad = textures.toonGradient;
+  const wirePoints: THREE.Vector3[] = [];
+  const poleTops: THREE.Vector3[] = [];
+
+  poleCoords.forEach(([x, z], idx) => {
+    const y = getTerrainHeight(x, z);
+    const pole = getStudioModelClone('telegraph_pole');
+    if (pole) {
+      pole.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          m.castShadow = true;
+          m.receiveShadow = true;
+          const wrap = (mat: THREE.Material) => {
+            if (mat.name === 'Mat_Insulator') {
+              return new THREE.MeshToonMaterial({
+                color: '#48c2cc',
+                emissive: '#1e6e78',
+                emissiveIntensity: 0.3,
+                gradientMap: toonGrad,
+              });
+            }
+            const col =
+              'color' in mat && mat.color instanceof THREE.Color
+                ? mat.color.clone()
+                : new THREE.Color('#7a5333');
+            return new THREE.MeshToonMaterial({
+              color: col,
+              map: mat.name === 'Mat_Timber' ? textures.woodPlank : null,
+              gradientMap: toonGrad,
+              vertexColors: Boolean(m.geometry.attributes.color),
+            });
+          };
+          m.material = Array.isArray(m.material) ? m.material.map(wrap) : wrap(m.material);
+        }
+      });
+      pole.position.set(x, y - 0.1, z);
+      // Orient crossarm perpendicular to road flow
+      const next = poleCoords[Math.min(poleCoords.length - 1, idx + 1)]!;
+      pole.rotation.y = Math.atan2(next[0] - x, next[1] - z) + Math.PI * 0.5;
+      scene.add(pole);
+    }
+    collision.addCircle(`telegraph-${idx}`, x, z, 0.35, false);
+    poleTops.push(new THREE.Vector3(x, y + 7.2, z));
+  });
+
+  // Sagging dark-ink catenary telegraph wires slung between sequential poles (split at crossroads!)
+  const spans: [number, number][] = [
+    [0, 1],
+    [1, 2],
+    [2, 3],
+    [3, 4],
+    [4, 5],
+    [5, 6],
+    [2, 7],
+    [7, 8],
+    [8, 9],
+  ];
+  const wireMat = new THREE.LineBasicMaterial({ color: '#261812', transparent: true, opacity: 0.72 });
+  for (const [aIdx, bIdx] of spans) {
+    const a = poleTops[aIdx]!;
+    const b = poleTops[bIdx]!;
+    for (const offset of [-0.85, 0.85]) {
+      wirePoints.length = 0;
+      const segs = 8;
+      for (let i = 0; i <= segs; i++) {
+        const t = i / segs;
+        const sag = Math.sin(t * Math.PI) * 1.15;
+        wirePoints.push(
+          new THREE.Vector3(
+            a.x + (b.x - a.x) * t + offset * 0.4,
+            a.y + (b.y - a.y) * t - sag,
+            a.z + (b.z - a.z) * t + offset * 0.4,
+          ),
+        );
+      }
+      const lineGeo = new THREE.BufferGeometry().setFromPoints(wirePoints);
+      const line = new THREE.Line(lineGeo, wireMat);
+      line.layers.set(1);
+      scene.add(line);
+    }
+  }
+}
+
+interface TumbleweedEntity {
+  mesh: THREE.Object3D;
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  scale: number;
+  phase: number;
+}
+
+function buildTumbleweeds(scene: THREE.Scene, textures: ProceduralTexturePack): TumbleweedEntity[] {
+  const list: TumbleweedEntity[] = [];
+  const geo = getStudioModelGeometry('tumbleweed');
+  if (!geo) return list;
+
+  const mat = new THREE.MeshToonMaterial({
+    color: '#9e7544',
+    gradientMap: textures.toonGradient,
+    vertexColors: Boolean(geo.attributes.color),
+  });
+
+  const seeds: [number, number, number][] = [
+    [-42, 48, 0.95],
+    [34, 62, 1.15],
+    [-18, -12, 0.85],
+    [68, -28, 1.05],
+    [118, -55, 0.9],
+    [-75, -42, 1.1],
+    [12, -88, 1.0],
+    [88, 66, 0.92],
+    [-55, 82, 0.88],
+    [144, 18, 1.08],
+  ];
+
+  seeds.forEach(([x, z, scale], idx) => {
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = true;
+    mesh.scale.setScalar(scale);
+    mesh.position.set(x, getTerrainHeight(x, z) + 0.65 * scale, z);
+    scene.add(mesh);
+    list.push({
+      mesh,
+      x,
+      z,
+      vx: 3.4 + (idx % 3) * 0.9,
+      vz: -1.1 - (idx % 2) * 0.7,
+      scale,
+      phase: idx * 1.37,
+    });
+  });
+
+  return list;
+}
+
+interface HawkEntity {
+  group: THREE.Group;
+  leftWing: THREE.Mesh;
+  rightWing: THREE.Mesh;
+  cx: number;
+  cz: number;
+  radius: number;
+  alt: number;
+  speed: number;
+  phase: number;
+}
+
+/** Stylized Graphic-Novel Red-Tailed Canyon Hawks soaring high above Echo Mesa, River Ford & Painted Gorge! */
+function buildCirclingHawks(scene: THREE.Scene, textures: ProceduralTexturePack): HawkEntity[] {
+  const hawks: HawkEntity[] = [];
+  const bodyMat = new THREE.MeshToonMaterial({ color: '#4d2d1d', gradientMap: textures.toonGradient });
+  const tailMat = new THREE.MeshToonMaterial({ color: '#b84228', gradientMap: textures.toonGradient });
+
+  const bodyGeo = new THREE.ConeGeometry(0.24, 1.45, 6);
+  bodyGeo.rotateX(Math.PI / 2);
+  const tailGeo = new THREE.BoxGeometry(0.62, 0.06, 0.55);
+  const wingGeo = new THREE.BoxGeometry(1.75, 0.07, 0.68);
+  wingGeo.translate(0.86, 0, 0);
+
+  const specs: [number, number, number, number, number][] = [
+    [12, -45, 58, 44, 0.22],
+    [-65, 22, 48, 38, -0.25],
+    [115, -35, 64, 48, 0.19],
+    [-25, 118, 42, 34, 0.24],
+    [34, -155, 72, 62, -0.18],
+    [155, 112, 52, 42, 0.21],
+  ];
+
+  specs.forEach(([cx, cz, radius, alt, speed], idx) => {
+    const group = new THREE.Group();
+    const body = new THREE.Mesh(bodyGeo, bodyMat);
+    const tail = new THREE.Mesh(tailGeo, tailMat);
+    tail.position.set(0, 0, -0.78);
+    const leftWing = new THREE.Mesh(wingGeo, bodyMat);
+    leftWing.scale.x = -1;
+    const rightWing = new THREE.Mesh(wingGeo, bodyMat);
+    group.add(body, tail, leftWing, rightWing);
+    group.scale.setScalar(1.35);
+    scene.add(group);
+
+    hawks.push({ group, leftWing, rightWing, cx, cz, radius, alt, speed, phase: idx * 1.15 });
+  });
+
+  return hawks;
 }

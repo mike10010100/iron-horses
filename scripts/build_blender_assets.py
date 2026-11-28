@@ -390,136 +390,181 @@ def build_cowboy_glb():
     reset_scene()
     m_hat = make_mat("Mat_Hat", (0.34, 0.19, 0.10), roughness=0.82)
     m_shirt = make_mat("Mat_Shirt", (0.64, 0.18, 0.14), roughness=0.80)
-    m_vest = make_mat("Mat_Vest", (0.24, 0.14, 0.08), roughness=0.84)
-    m_bandana = make_mat("Mat_Bandana", (0.76, 0.14, 0.12), roughness=0.76)
-    m_pants = make_mat("Mat_Pants", (0.14, 0.22, 0.35), roughness=0.88)
-    m_chaps = make_mat("Mat_Chaps", (0.42, 0.25, 0.14), roughness=0.82)
-    m_boot = make_mat("Mat_Boot", (0.18, 0.10, 0.05), roughness=0.65)
-    m_skin = make_mat("Mat_Skin", (0.85, 0.62, 0.46), roughness=0.68)
+    m_vest = make_mat("Mat_Vest", (0.28, 0.16, 0.09), roughness=0.84)
+    m_poncho = make_mat("Mat_Poncho", (0.86, 0.62, 0.34), roughness=0.88)
+    m_bandana = make_mat("Mat_Bandana", (0.78, 0.15, 0.12), roughness=0.76)
+    m_pants = make_mat("Mat_Pants", (0.16, 0.25, 0.40), roughness=0.88)
+    m_chaps = make_mat("Mat_Chaps", (0.46, 0.27, 0.14), roughness=0.82)
+    m_boot = make_mat("Mat_Boot", (0.20, 0.11, 0.06), roughness=0.65)
+    m_skin = make_mat("Mat_Skin", (0.86, 0.63, 0.47), roughness=0.68)
     m_hair = make_mat("Mat_Hair", (0.14, 0.09, 0.05), roughness=0.85)
-    m_brass = make_mat("Mat_Brass", (0.88, 0.66, 0.22), metallic=0.88, roughness=0.22)
-    m_rope = make_mat("Mat_Rope", (0.84, 0.70, 0.44), roughness=0.86)
+    m_brass = make_mat("Mat_Brass", (0.90, 0.68, 0.24), metallic=0.88, roughness=0.22)
+    m_rope = make_mat("Mat_Rope", (0.86, 0.72, 0.46), roughness=0.86)
+    m_feather = make_mat("Mat_Feather", (0.94, 0.88, 0.72), roughness=0.80)
 
     root = bpy.data.objects.new("CowboyRoot", None)
     bpy.context.scene.collection.objects.link(root)
 
-    # ---- Articulated Left & Right Legs (pivots at hips Z=0.86) ----
-    for side_name, sx in [("LeftLeg", -0.145), ("RightLeg", 0.145)]:
-        parts = []
-        # Tapered upper thigh & knee with slight organic curve
+    # ---- True 2-Bone Articulated Legs: Thigh (hip Z=0.86) -> Shin+Boot (knee Z=0.46) ----
+    for side_tag, sx in [("Left", -0.145), ("Right", 0.145)]:
+        hip_parts = []
         thigh = make_lathe(
-            f"{side_name}_Thigh",
-            [(0.082, 0.14), (0.098, 0.36), (0.118, 0.62), (0.128, 0.84), (0.09, 0.90)],
+            f"{side_tag}Leg_Thigh",
+            [(0.098, 0.44), (0.116, 0.62), (0.130, 0.82), (0.095, 0.90)],
             14,
             m_pants,
             loc=(sx, 0.0, 0.0),
         )
-        parts.append(thigh)
-        # Flared leather chaps with angled western hem
-        chap = make_lathe(
-            f"{side_name}_Chap",
-            [(0.132, 0.28), (0.124, 0.50), (0.138, 0.74), (0.126, 0.84)],
+        hip_parts.append(thigh)
+        upper_chap = make_lathe(
+            f"{side_tag}Leg_UpperChap",
+            [(0.114, 0.45), (0.134, 0.66), (0.128, 0.84)],
             14,
             m_chaps,
             loc=(sx, -0.008, 0.0),
         )
-        parts.append(chap)
-        # Sculpted Western cowboy boot: tapered shaft + ankle + pointed vamp + stacked heel + rowel spur!
+        hip_parts.append(upper_chap)
+        # Decorative brass chap concho buttons along outer thigh
+        for cz in (0.56, 0.68, 0.78):
+            hip_parts.append(
+                make_cylinder(
+                    f"{side_tag}_Concho_{cz}",
+                    0.022,
+                    0.022,
+                    0.018,
+                    8,
+                    m_brass,
+                    loc=(sx + (0.125 if sx > 0 else -0.125), 0.0, cz),
+                    rot=(0, math.pi / 2, 0),
+                )
+            )
+        leg_obj = join_objects(hip_parts, f"{side_tag}Leg", parent=root, pivot_world=(sx, 0.0, 0.86))
+
+        # Child Shin + Boot pivoted at exact knee (sx, 0, 0.46) so legs bend naturally around the saddle!
+        shin_parts = []
+        knee_cap = make_sphere(f"{side_tag}_Knee", 0.102, 10, 8, m_chaps, loc=(sx, -0.01, 0.46))
+        shin_parts.append(knee_cap)
+        lower_chap = make_lathe(
+            f"{side_tag}_LowerChap",
+            [(0.118, 0.24), (0.108, 0.36), (0.112, 0.46)],
+            12,
+            m_chaps,
+            loc=(sx, -0.006, 0.0),
+        )
+        shin_parts.append(lower_chap)
         shaft = make_lathe(
-            f"{side_name}_BootShaft",
-            [(0.092, 0.08), (0.088, 0.22), (0.106, 0.36)],
+            f"{side_tag}_BootShaft",
+            [(0.092, 0.08), (0.088, 0.22), (0.104, 0.36)],
             14,
             m_boot,
             loc=(sx, 0.0, 0.0),
         )
-        parts.append(shaft)
-        vamp = make_box(f"{side_name}_BootFoot", (0.145, 0.30, 0.11), m_boot, loc=(sx, -0.07, 0.065), bevel=0.035, segs=3)
+        shin_parts.append(shaft)
+        vamp = make_box(f"{side_tag}_BootFoot", (0.145, 0.31, 0.11), m_boot, loc=(sx, -0.075, 0.065), bevel=0.035, segs=2)
         add_subsurf(vamp, 1)
-        parts.append(vamp)
-        heel = make_box(f"{side_name}_Heel", (0.11, 0.08, 0.075), m_boot, loc=(sx, 0.055, 0.038), bevel=0.015)
-        parts.append(heel)
-        # Brass rowel spur
-        spur = make_cylinder(f"{side_name}_Spur", 0.032, 0.032, 0.018, 10, m_brass, loc=(sx, 0.115, 0.065), rot=(0, math.pi / 2, 0))
-        parts.append(spur)
+        shin_parts.append(vamp)
+        heel = make_box(f"{side_tag}_Heel", (0.11, 0.085, 0.075), m_boot, loc=(sx, 0.055, 0.038), bevel=0.015)
+        shin_parts.append(heel)
+        # Spur yoke + brass rowel star wheel
+        spur_yoke = make_tube(
+            f"{side_tag}_SpurYoke",
+            [(sx - 0.065, 0.02, 0.065), (sx - 0.065, 0.095, 0.065), (sx, 0.115, 0.065), (sx + 0.065, 0.095, 0.065), (sx + 0.065, 0.02, 0.065)],
+            0.012,
+            m_brass,
+            segs=5,
+        )
+        shin_parts.append(spur_yoke)
+        spur = make_cylinder(f"{side_tag}_Spur", 0.036, 0.036, 0.016, 10, m_brass, loc=(sx, 0.132, 0.065), rot=(0, math.pi / 2, 0))
+        shin_parts.append(spur)
 
-        join_objects(parts, side_name, parent=root, pivot_world=(sx, 0.0, 0.86))
+        join_objects(shin_parts, f"{side_tag}Shin", parent=leg_obj, pivot_world=(sx, 0.0, 0.46))
 
     # ---- Articulated Upper Body (pivot at waist Z=0.86) ----
     ub_parts = []
-    # Sculpted muscular torso via Lathe + oval scaling
     torso = make_lathe(
         "Torso",
         [(0.20, 0.84), (0.215, 1.02), (0.265, 1.32), (0.28, 1.50), (0.16, 1.58)],
-        18,
+        16,
         m_shirt,
     )
     torso.scale = (1.14, 0.72, 1.0)
     ub_parts.append(torso)
 
-    # Open-front sculpted frontier leather vest + stitched collar lapel
-    vest_back = make_box("VestBack", (0.58, 0.22, 0.60), m_vest, loc=(0, 0.10, 1.24), bevel=0.05, segs=3)
-    add_subsurf(vest_back, 1)
+    # Open-front frontier leather vest underneath the poncho
+    vest_back = make_box("VestBack", (0.56, 0.22, 0.56), m_vest, loc=(0, 0.10, 1.22), bevel=0.05, segs=2)
     ub_parts.append(vest_back)
-    for sx in (-0.175, 0.175):
-        vp = make_box(f"VestFront_{sx}", (0.22, 0.16, 0.58), m_vest, loc=(sx, -0.105, 1.23), bevel=0.04, segs=2)
+    for sx in (-0.17, 0.17):
+        vp = make_box(f"VestFront_{sx}", (0.21, 0.16, 0.54), m_vest, loc=(sx, -0.105, 1.22), bevel=0.04, segs=2)
         ub_parts.append(vp)
 
-    # Sweeping frontier duster coat-tails draped behind waist & hips (Solidify + organic flare!)
-    bm_coat = bmesh.new()
-    rows = 5
-    cols = 14
-    verts_grid = []
-    for r in range(rows):
-        t = r / (rows - 1)
-        z = 0.88 - t * 0.56
-        rad = 0.25 + t * 0.15
+    # ICONIC DRAPED SOUTHWESTERN SERAPE PONCHO / MANTLE (Lean Clint Eastwood / Sable V-hem silhouette!)
+    bm_poncho = bmesh.new()
+    p_rows = 7
+    p_cols = 20
+    p_grid = []
+    for r in range(p_rows):
+        t = r / (p_rows - 1)
+        # Smooth shoulder-cap rounding (t <= 0.3) transitioning into flat vertical cloth hang (no bulbous egg flare!)
+        shoulder_t = math.sin(min(1.0, t / 0.34) * math.pi * 0.5)
+        hang_t = max(0.0, (t - 0.34) / 0.66)
         row_v = []
-        for c in range(cols):
-            u = c / (cols - 1)
-            ang = math.radians(-20 + u * 220)  # wraps cleanly around back & flanks (+Y side)
-            ripple = math.sin(u * math.pi * 4.0) * 0.025 * t
-            x = math.cos(ang) * (rad + ripple)
-            y = math.sin(ang) * (rad * 0.82 + ripple) + 0.04
-            row_v.append(bm_coat.verts.new((x, y, z)))
-        verts_grid.append(row_v)
-    for r in range(rows - 1):
-        for c in range(cols - 1):
-            bm_coat.faces.new((verts_grid[r][c], verts_grid[r][c + 1], verts_grid[r + 1][c + 1], verts_grid[r + 1][c]))
-    coat = create_mesh_obj("DusterTail", bm_coat, m_vest)
-    add_solidify(coat, thickness=0.028)
-    add_subsurf(coat, 1)
-    set_smooth(coat)
-    ub_parts.append(coat)
+        for c in range(p_cols):
+            ang = (c / p_cols) * math.tau
+            sin_a = math.sin(ang)
+            cos_a = math.cos(ang)
+            # Crisp V-pointed drape down back (+Y) & chest (-Y), cut higher over sides/arms so gunbelt & arms read cleanly!
+            back_v = (max(0.0, sin_a) ** 1.6) * 0.30
+            front_v = (max(0.0, -sin_a) ** 1.6) * 0.24
+            side_cut = (abs(cos_a) ** 1.5) * 0.20 + max(0.0, cos_a) * 0.08
+            drop = (0.36 + back_v + front_v - side_cut) * (0.28 * shoulder_t + 0.72 * t)
+            z = 1.56 - drop
+            rx = 0.19 + shoulder_t * 0.145 + hang_t * 0.025
+            ry = 0.14 + shoulder_t * 0.068 + hang_t * 0.022
+            fold = math.sin(ang * 6.0 + 0.3) * 0.013 * hang_t
+            x = cos_a * (rx + fold)
+            y = sin_a * (ry + fold) + 0.01 * hang_t
+            row_v.append(bm_poncho.verts.new((x, y, z)))
+        p_grid.append(row_v)
+    for r in range(p_rows - 1):
+        for c in range(p_cols):
+            cn = (c + 1) % p_cols
+            bm_poncho.faces.new((p_grid[r][c], p_grid[r][cn], p_grid[r + 1][cn], p_grid[r + 1][c]))
+    poncho = create_mesh_obj("SerapePoncho", bm_poncho, m_poncho)
+    add_solidify(poncho, thickness=0.024)
+    add_subsurf(poncho, 1)
+    set_smooth(poncho)
+    ub_parts.append(poncho)
 
     # Wide gunbelt + brass buckle + leather revolver holster + coiled hip lasso!
-    belt = make_cylinder("Gunbelt", 0.255, 0.245, 0.11, 18, m_boot, loc=(0, 0, 0.87), scale=(1.14, 0.78, 1.0))
+    belt = make_cylinder("Gunbelt", 0.26, 0.25, 0.11, 18, m_boot, loc=(0, 0, 0.87), scale=(1.14, 0.78, 1.0))
     ub_parts.append(belt)
-    buckle = make_box("Buckle", (0.14, 0.055, 0.105), m_brass, loc=(0, -0.20, 0.87), bevel=0.018)
+    buckle = make_box("Buckle", (0.14, 0.055, 0.105), m_brass, loc=(0, -0.205, 0.87), bevel=0.018)
     ub_parts.append(buckle)
-    holster = make_cylinder("Holster", 0.045, 0.072, 0.26, 10, m_boot, loc=(0.28, -0.02, 0.72), rot=(0.15, -0.18, 0))
+    holster = make_cylinder("Holster", 0.048, 0.075, 0.26, 10, m_boot, loc=(0.285, -0.02, 0.72), rot=(0.15, -0.18, 0))
     ub_parts.append(holster)
-    # Coiled hip lasso loops
+    # Revolver grip poking out of holster
+    ub_parts.append(make_box("RevolverGrip", (0.045, 0.10, 0.09), m_chaps, loc=(0.29, 0.01, 0.86), rot=(0.35, -0.15, 0), bevel=0.015))
     for coil_i in range(3):
         coil = make_tube(
             f"HipCoil_{coil_i}",
             [
-                (-0.285 - coil_i * 0.015, math.cos(a) * 0.135, 0.77 + math.sin(a) * 0.135)
-                for a in [k * math.tau / 16 for k in range(17)]
+                (-0.295 - coil_i * 0.015, math.cos(a) * 0.14, 0.76 + math.sin(a) * 0.14)
+                for a in [k * math.tau / 14 for k in range(15)]
             ],
-            0.016,
+            0.017,
             m_rope,
             segs=6,
         )
         ub_parts.append(coil)
 
-    # Draped asymmetrical Western bandana neckerchief knotted at throat
+    # Draped Western bandana collar knotted at throat
     bm_band = bmesh.new()
-    v_top_l = bm_band.verts.new((-0.18, -0.05, 1.56))
-    v_top_r = bm_band.verts.new((0.18, -0.05, 1.56))
-    v_back = bm_band.verts.new((0.0, 0.15, 1.55))
-    v_mid_l = bm_band.verts.new((-0.16, -0.18, 1.44))
-    v_mid_r = bm_band.verts.new((0.16, -0.18, 1.44))
-    v_tip = bm_band.verts.new((0.0, -0.22, 1.24))
+    v_top_l = bm_band.verts.new((-0.18, -0.05, 1.58))
+    v_top_r = bm_band.verts.new((0.18, -0.05, 1.58))
+    v_back = bm_band.verts.new((0.0, 0.16, 1.56))
+    v_mid_l = bm_band.verts.new((-0.16, -0.19, 1.46))
+    v_mid_r = bm_band.verts.new((0.16, -0.19, 1.46))
+    v_tip = bm_band.verts.new((0.0, -0.23, 1.28))
     bm_band.faces.new((v_top_l, v_mid_l, v_mid_r, v_top_r))
     bm_band.faces.new((v_mid_l, v_tip, v_mid_r))
     bm_band.faces.new((v_top_l, v_back, v_top_r))
@@ -529,47 +574,48 @@ def build_cowboy_glb():
     set_smooth(bandana)
     ub_parts.append(bandana)
 
-    # Sculpted Head with real Western jawline, nose bridge, brow, ears & handlebar mustache!
+    # Sculpted Expressive Hero Head: jawline, brow ridge, squinting eyes, nose, ears & handlebar mustache!
     neck = make_cylinder("Neck", 0.088, 0.096, 0.16, 12, m_skin, loc=(0, 0.0, 1.60))
     ub_parts.append(neck)
-    head = make_sphere("Head", 0.185, 18, 14, m_skin, loc=(0, -0.01, 1.77), scale=(0.90, 0.98, 1.08))
+    head = make_sphere("Head", 0.185, 16, 12, m_skin, loc=(0, -0.01, 1.77), scale=(0.90, 0.98, 1.08))
     ub_parts.append(head)
-    jaw = make_box("Jaw", (0.20, 0.19, 0.14), m_skin, loc=(0, -0.045, 1.67), bevel=0.055, segs=3)
+    jaw = make_box("Jaw", (0.20, 0.19, 0.14), m_skin, loc=(0, -0.045, 1.67), bevel=0.05, segs=2)
     add_subsurf(jaw, 1)
     ub_parts.append(jaw)
+    brow = make_box("BrowRidge", (0.22, 0.06, 0.045), m_skin, loc=(0, -0.165, 1.815), bevel=0.016)
+    ub_parts.append(brow)
+    for sx in (-0.062, 0.062):
+        ub_parts.append(make_sphere(f"Eye_{sx}", 0.022, 8, 6, m_hair, loc=(sx, -0.178, 1.785), scale=(1.1, 0.65, 0.8)))
+        ub_parts.append(make_box(f"Eyebrow_{sx}", (0.065, 0.025, 0.018), m_hair, loc=(sx, -0.186, 1.82), rot=(0, 0.12 if sx > 0 else -0.12, 0)))
     nose = make_box("Nose", (0.045, 0.08, 0.075), m_skin, loc=(0, -0.195, 1.755), rot=(0.25, 0, 0), bevel=0.018)
     ub_parts.append(nose)
     for sx in (-0.168, 0.168):
         ear = make_sphere(f"Ear_{sx}", 0.042, 8, 6, m_skin, loc=(sx, 0.0, 1.76), scale=(0.45, 0.85, 1.15))
         ub_parts.append(ear)
-    # Sculpted frontier hair cap covering back of head & sideburns beneath the Stetson!
     hair_back = make_sphere("HairCap", 0.196, 16, 12, m_hair, loc=(0, 0.032, 1.79), scale=(0.93, 0.94, 0.98))
     ub_parts.append(hair_back)
     hair_nape = make_box("HairNape", (0.24, 0.12, 0.14), m_hair, loc=(0, 0.125, 1.67), bevel=0.045, segs=2)
     ub_parts.append(hair_nape)
-    # Handlebar frontier mustache!
     mustache = make_tube(
         "Mustache",
-        [(-0.10, -0.175, 1.68), (-0.05, -0.205, 1.705), (0.0, -0.212, 1.712), (0.05, -0.205, 1.705), (0.10, -0.175, 1.68)],
-        0.022,
+        [(-0.105, -0.172, 1.675), (-0.05, -0.206, 1.706), (0.0, -0.214, 1.714), (0.05, -0.206, 1.706), (0.105, -0.172, 1.675)],
+        0.023,
         m_hair,
-        segs=8,
+        segs=7,
     )
     ub_parts.append(mustache)
 
-    # ---- ICONIC BLENDER-SCULPTED STETSON COWBOY HAT (Subsurf + Solidify!) ----
-    # Sculpted sweeping taco-curled brim (curled high on sides, dipped front & back!)
+    # ---- ICONIC BLENDER-SCULPTED STETSON COWBOY HAT WITH BAND, CONCHO & HAWK FEATHER! ----
     bm_brim = bmesh.new()
     rings_b = []
     for ri, r_frac in enumerate([0.44, 0.65, 0.85, 1.0]):
         ring = []
         for si in range(28):
             a = (si / 28) * math.tau
-            x = math.cos(a) * 0.48 * r_frac
-            y = math.sin(a) * 0.56 * r_frac
+            x = math.cos(a) * 0.50 * r_frac
+            y = math.sin(a) * 0.58 * r_frac
             brim_t = max(0.0, (r_frac - 0.44) / 0.56)
-            # Swept up high on left/right sides (cos^2), dipped cleanly over eyes (-Y) and neck (+Y)
-            curl_z = (math.cos(a) ** 2) * 0.145 * (brim_t ** 1.35) - (math.sin(a) ** 2) * 0.045 * brim_t
+            curl_z = (math.cos(a) ** 2) * 0.155 * (brim_t ** 1.35) - (math.sin(a) ** 2) * 0.05 * brim_t
             ring.append(bm_brim.verts.new((x, y, 1.90 + curl_z)))
         rings_b.append(ring)
     for j in range(len(rings_b) - 1):
@@ -577,65 +623,88 @@ def build_cowboy_glb():
             sn = (si + 1) % 28
             bm_brim.faces.new((rings_b[j][si], rings_b[j][sn], rings_b[j + 1][sn], rings_b[j + 1][si]))
     brim_obj = create_mesh_obj("StetsonBrim", bm_brim, m_hat)
-    add_solidify(brim_obj, thickness=0.024)
+    add_solidify(brim_obj, thickness=0.026)
     add_subsurf(brim_obj, 1)
     set_smooth(brim_obj)
     ub_parts.append(brim_obj)
 
-    # Cattleman-creased pinched Stetson crown
     bm_crown = bmesh.new()
-    bmesh.ops.create_cone(bm_crown, cap_ends=True, cap_tris=False, segments=20, radius1=0.225, radius2=0.185, depth=0.31)
+    bmesh.ops.create_cone(bm_crown, cap_ends=True, cap_tris=False, segments=20, radius1=0.228, radius2=0.188, depth=0.32)
     for v in bm_crown.verts:
         x, y, z = v.co.x, v.co.y, v.co.z
-        # Elongate front-to-back
         y *= 1.16
         x *= 0.94
-        # Pinched front temples (-Y side)
         if y < -0.02 and z > -0.04:
             x *= 0.84
-        # Deep center cattleman crease along top ridge
         if z > 0.06:
-            z -= math.exp(-(x * x) / 0.011) * 0.072
+            z -= math.exp(-(x * x) / 0.011) * 0.075
         v.co = Vector((x, y, z + 2.04))
     crown_obj = create_mesh_obj("StetsonCrown", bm_crown, m_hat)
     add_subsurf(crown_obj, 1)
     set_smooth(crown_obj)
     ub_parts.append(crown_obj)
 
-    hat_band = make_cylinder("HatBand", 0.232, 0.225, 0.052, 22, m_boot, loc=(0, 0, 1.93), scale=(0.95, 1.16, 1.0))
+    hat_band = make_cylinder("HatBand", 0.236, 0.228, 0.056, 22, m_boot, loc=(0, 0, 1.93), scale=(0.95, 1.16, 1.0))
     ub_parts.append(hat_band)
-    concho = make_cylinder("HatConcho", 0.036, 0.036, 0.024, 12, m_brass, loc=(0, -0.265, 1.93), rot=(math.pi / 2, 0, 0))
+    concho = make_cylinder("HatConcho", 0.038, 0.038, 0.026, 12, m_brass, loc=(0, -0.268, 1.93), rot=(math.pi / 2, 0, 0))
     ub_parts.append(concho)
-
-    # Left resting arm + cuffed glove
-    l_arm = make_tube(
-        "LeftArm",
-        [(-0.28, 0.0, 1.48), (-0.36, -0.02, 1.24), (-0.38, -0.09, 1.02)],
-        0.072,
-        m_shirt,
-        segs=10,
-    )
-    ub_parts.append(l_arm)
-    l_glove = make_sphere("LeftGlove", 0.068, 10, 8, m_boot, loc=(-0.38, -0.10, 0.96), scale=(0.85, 1.1, 1.2))
-    ub_parts.append(l_glove)
+    # Iconic tucked frontier hawk feather rising out of left hatband!
+    feather = make_box("HatFeather", (0.022, 0.08, 0.34), m_feather, loc=(-0.225, 0.04, 2.08), rot=(-0.28, -0.35, 0.22), bevel=0.008, segs=1)
+    ub_parts.append(feather)
 
     upper_body = join_objects(ub_parts, "UpperBody", parent=root, pivot_world=(0.0, 0.0, 0.86))
+
+    # ---- Wind-Fluttering Red Scarf Tails (child of UpperBody, pivot at back collar!) ----
+    sc_parts = []
+    for si, (sx_o, slen, drop_z) in enumerate([(-0.055, 0.54, 0.24), (0.055, 0.44, 0.28)]):
+        sc_parts.append(
+            make_tube(
+                f"ScarfRibbon_{si}",
+                [
+                    (sx_o * 0.5, 0.14, 1.52),
+                    (sx_o * 1.4, 0.32, 1.46 - drop_z * 0.35),
+                    (sx_o * 1.9, 0.14 + slen, 1.40 - drop_z),
+                ],
+                0.036,
+                m_bandana,
+                segs=6,
+            )
+        )
+    join_objects(sc_parts, "ScarfTail", parent=upper_body, pivot_world=(0.0, 0.14, 1.52))
+
+    # ---- Articulated Left Rein Arm (child of UpperBody, pivot at left shoulder!) ----
+    la_parts = []
+    l_arm = make_tube(
+        "LeftArmMesh",
+        [(-0.30, 0.0, 1.48), (-0.36, -0.04, 1.24), (-0.36, -0.14, 1.03)],
+        0.072,
+        m_shirt,
+        segs=8,
+    )
+    la_parts.append(l_arm)
+    l_cuff = make_cylinder("LeftCuff", 0.078, 0.074, 0.09, 10, m_boot, loc=(-0.36, -0.12, 1.06), rot=(0.25, 0, 0))
+    la_parts.append(l_cuff)
+    l_glove = make_sphere("LeftGlove", 0.068, 10, 8, m_boot, loc=(-0.36, -0.16, 0.96), scale=(0.85, 1.15, 1.2))
+    la_parts.append(l_glove)
+    join_objects(la_parts, "LeftArm", parent=upper_body, pivot_world=(-0.30, 0.0, 1.48))
 
     # ---- Articulated Right Lasso Arm (child of UpperBody, pivot at right shoulder!) ----
     ra_parts = []
     r_arm = make_tube(
         "RightArmMesh",
-        [(0.31, 0.0, 1.48), (0.37, -0.03, 1.24), (0.37, -0.09, 1.02)],
+        [(0.31, 0.0, 1.48), (0.37, -0.03, 1.24), (0.37, -0.11, 1.03)],
         0.072,
         m_shirt,
-        segs=10,
+        segs=8,
     )
     ra_parts.append(r_arm)
-    r_glove = make_sphere("RightGlove", 0.068, 10, 8, m_boot, loc=(0.37, -0.10, 0.96), scale=(0.85, 1.1, 1.2))
+    r_cuff = make_cylinder("RightCuff", 0.078, 0.074, 0.09, 10, m_boot, loc=(0.37, -0.10, 1.06), rot=(0.25, 0, 0))
+    ra_parts.append(r_cuff)
+    r_glove = make_sphere("RightGlove", 0.068, 10, 8, m_boot, loc=(0.37, -0.13, 0.96), scale=(0.85, 1.15, 1.2))
     ra_parts.append(r_glove)
     join_objects(ra_parts, "RightArm", parent=upper_body, pivot_world=(0.31, 0.0, 1.48))
 
-    export_glb("cowboy.glb")
+    export_glb("cowboy.glb", ao_radius=0.9, ao_strength=0.42, ground_h=0.4, uv_scale=1.15)
 
 
 # ==================== 2. MUSEUM-GRADE CLASSIC 1880s 4-4-0 LOCOMOTIVE ====================
@@ -996,23 +1065,28 @@ def build_classic_loco_glb():
     set_smooth(roof_obj)
     body_parts.append(roof_obj)
 
-    # Sculpted Western Leather Saddle + Brass Horn + High Cantle + Blanketed Cinch strapped atop the Iron Horse!
-    m_saddle = make_mat("Mat_Saddle", (0.44, 0.24, 0.12), roughness=0.78)
-    m_blanket = make_mat("Mat_Blanket", (0.76, 0.22, 0.16), roughness=0.90)
+    # Sculpted Western Leather Saddle + Brass Horn + Saddlebags + Slatted Cab Roofwalk + Sweeping Reins!
+    m_saddle = make_mat("Mat_Saddle", (0.46, 0.25, 0.12), roughness=0.78)
+    m_blanket = make_mat("Mat_Blanket", (0.78, 0.22, 0.16), roughness=0.90)
+    m_wood = make_mat("Mat_Wood", (0.50, 0.34, 0.18), roughness=0.86)
     sad_y = cab_y - 0.12
-    # Woven red saddle blanket draped across the curved roof crest
-    body_parts.append(make_box("SaddleBlanket", (1.28, 1.18, 0.08), m_blanket, loc=(0, sad_y, 3.74), bevel=0.025))
-    # Contoured leather saddle seat, pommel arch, brass-capped horn & raised rear cantle!
-    body_parts.append(make_box("SaddleSeat", (0.76, 0.88, 0.16), m_saddle, loc=(0, sad_y, 3.84), bevel=0.05))
-    body_parts.append(make_box("SaddleCantle", (0.72, 0.18, 0.30), m_saddle, loc=(0, sad_y + 0.38, 3.98), rot=(0.25, 0, 0), bevel=0.05))
-    body_parts.append(make_box("SaddlePommel", (0.64, 0.18, 0.26), m_saddle, loc=(0, sad_y - 0.38, 3.96), rot=(-0.2, 0, 0), bevel=0.05))
-    body_parts.append(make_cylinder("SaddleHorn", 0.048, 0.075, 0.18, 10, m_brass, loc=(0, sad_y - 0.42, 4.14)))
-    # Side leather fenders & brass stirrups hanging down flanks
-    for sx in (-0.48, 0.48):
-        body_parts.append(make_box(f"SaddleFender_{sx}", (0.08, 0.36, 0.42), m_saddle, loc=(sx, sad_y - 0.04, 3.70), rot=(0, sx * 0.55, 0), bevel=0.02))
-        body_parts.append(make_box(f"Stirrup_{sx}", (0.06, 0.16, 0.16), m_brass, loc=(sx * 1.18, sad_y - 0.06, 3.48), bevel=0.015))
+    # Slatted wooden roofwalk rails & brass cab-roof grip bar (breaks up the flat roof from the rear camera!)
+    for rx_walk in (-0.98, 0.98):
+        body_parts.append(make_box(f"RoofWalk_{rx_walk}", (0.28, cab_len + 0.45, 0.06), m_wood, loc=(rx_walk, cab_y + 0.04, 3.60), rot=(0, -0.22 if rx_walk > 0 else 0.22, 0), bevel=0.015))
+    body_parts.append(make_box("RoofRearEaveTrim", (2.68, 0.10, 0.12), m_brass, loc=(0, cab_y + r_l * 0.54, 3.36), bevel=0.02))
+    body_parts.append(make_box("SaddleBlanket", (1.36, 1.24, 0.09), m_blanket, loc=(0, sad_y, 3.74), bevel=0.025))
+    body_parts.append(make_box("SaddleSeat", (0.78, 0.90, 0.16), m_saddle, loc=(0, sad_y, 3.84), bevel=0.05))
+    body_parts.append(make_box("SaddleCantle", (0.74, 0.20, 0.32), m_saddle, loc=(0, sad_y + 0.40, 3.99), rot=(0.25, 0, 0), bevel=0.05))
+    body_parts.append(make_box("SaddlePommel", (0.66, 0.18, 0.27), m_saddle, loc=(0, sad_y - 0.38, 3.96), rot=(-0.2, 0, 0), bevel=0.05))
+    body_parts.append(make_cylinder("SaddleHorn", 0.052, 0.082, 0.20, 10, m_brass, loc=(0, sad_y - 0.42, 4.15)))
+    # Twin stitched leather frontier saddlebags & brass buckles draped behind the saddle!
+    for sx in (-0.54, 0.54):
+        body_parts.append(make_box(f"SaddleFender_{sx}", (0.08, 0.36, 0.44), m_saddle, loc=(sx, sad_y - 0.04, 3.68), rot=(0, sx * 0.52, 0), bevel=0.02))
+        body_parts.append(make_box(f"Stirrup_{sx}", (0.06, 0.18, 0.18), m_brass, loc=(sx * 1.18, sad_y - 0.06, 3.46), bevel=0.015))
+        body_parts.append(make_box(f"SaddleBag_{sx}", (0.24, 0.46, 0.36), m_saddle, loc=(sx * 1.12, sad_y + 0.44, 3.68), rot=(0, sx * 0.32, 0), bevel=0.04))
+        body_parts.append(make_box(f"BagStrap_{sx}", (0.26, 0.08, 0.24), m_brass, loc=(sx * 1.14, sad_y + 0.44, 3.74), rot=(0, sx * 0.32, 0), bevel=0.01))
     # Sweeping leather reins running from saddle horn forward to the brass steam dome!
-    for sx in (-0.20, 0.20):
+    for sx in (-0.22, 0.22):
         body_parts.append(
             make_tube(
                 f"LeatherRein_{sx}",
@@ -1027,6 +1101,18 @@ def build_classic_loco_glb():
             )
         )
 
+    # Extra Authentic Mechanical Hero Detail: Westinghouse Air Brake Compressor Pump + Check Valve + Front Marker Lamps + Pilot Chains!
+    body_parts.append(make_cylinder("AirPumpUpper", 0.22, 0.22, 0.52, 12, m_iron, loc=(-1.04, boiler_y + 0.85, 1.98)))
+    body_parts.append(make_cylinder("AirPumpLower", 0.18, 0.18, 0.42, 12, m_brass, loc=(-1.04, boiler_y + 0.85, 1.54)))
+    body_parts.append(make_cylinder("CheckValve", 0.13, 0.11, 0.26, 10, m_brass, loc=(0.94, boiler_y - 0.72, 2.02), rot=(0, math.pi / 2, 0)))
+    # Twin Brass Front Classification Marker Lamps + Flagstaffs flanking the smokebox!
+    for sx in (-1.04, 1.04):
+        body_parts.append(make_cylinder(f"FrontMarkerPost_{sx}", 0.032, 0.032, 0.62, 8, m_brass, loc=(sx, pilot_y + 0.04, 1.50)))
+        body_parts.append(make_cylinder(f"FrontMarkerLamp_{sx}", 0.10, 0.11, 0.22, 10, m_brass, loc=(sx, pilot_y + 0.04, 1.88)))
+        body_parts.append(make_sphere(f"FrontMarkerLens_{sx}", 0.07, 8, 6, m_glow, loc=(sx, pilot_y - 0.06, 1.88)))
+        # Hanging iron safety chain on pilot beam
+        body_parts.append(make_tube(f"PilotChain_{sx}", [(sx * 0.65, pilot_y - 0.16, 1.06), (sx * 0.46, pilot_y - 0.24, 0.86), (sx * 0.28, pilot_y - 0.16, 1.04)], 0.022, m_iron, segs=5))
+
     body_mesh = join_objects(body_parts, "LocoBody", parent=root, pivot_world=(0, 0, 0))
 
     # ---- Animated Spoked Flanged Driving & Pilot Wheelsets + Connecting Rods ----
@@ -1036,44 +1122,101 @@ def build_classic_loco_glb():
         r = drive_r * 0.62 if wi == 2 else drive_r
         build_spoked_axle_blender(f"Wheel_{wi}", r, 0.19, 0.94, m_wheel, m_steel, wy, r, parent=root)
 
-    # Fluted Steel Main Connecting Rods
+    # Fluted Steel Main Connecting Rods + Crosshead Blocks
     for si, sx in enumerate((-1.10, 1.10)):
-        rod = make_box(f"Rod_{si}", (0.09, 2.95, 0.12), m_steel, loc=(sx, 0.15, drive_r), bevel=0.02)
-        join_objects([rod], f"Rod_{si}", parent=root, pivot_world=(sx, 0.15, drive_r))
+        r_parts = [
+            make_box(f"RodBar_{si}", (0.09, 3.05, 0.13), m_steel, loc=(sx, 0.15, drive_r), bevel=0.02),
+            make_box(f"Crosshead_{si}", (0.16, 0.42, 0.24), m_brass, loc=(sx, -1.35, drive_r + 0.05), bevel=0.02),
+        ]
+        join_objects(r_parts, f"Rod_{si}", parent=root, pivot_world=(sx, 0.15, drive_r))
 
-    # ---- Articulated Flared Coal Tender (child pivot at hitch Y = +3.36) ----
+    # ---- ARTICULATED HERO VICTORIAN COAL TENDER (ENGINEERED FOR RICH REAR-3/4 SILHOUETTE!) ----
     hitch_y = frame_len * 0.5 + 0.26
     tender_pivot = bpy.data.objects.new("Tender", None)
     bpy.context.scene.collection.objects.link(tender_pivot)
     tender_pivot.location = (0, hitch_y, 0)
     tender_pivot.parent = root
 
-    t_len = 3.35
+    t_len = 3.45
     t_cy = hitch_y + t_len * 0.5 + 0.34
-    t_parts = []
-    t_parts.append(make_box("TenderFrame", (2.0, t_len + 0.28, 0.26), m_iron, loc=(0, t_cy, 0.82), bevel=0.04))
-    t_parts.append(make_box("TenderBody", (2.04, t_len, 1.32), m_pri, loc=(0, t_cy, 1.54), bevel=0.07, segs=3))
-    # Flared curved Victorian upper coping rim
-    t_parts.append(make_box("TenderFlare", (2.26, t_len + 0.20, 0.18), m_sec, loc=(0, t_cy, 2.22), bevel=0.05, segs=3))
-    # Water-fill manhole hatch + rear boarding ladder
-    t_parts.append(make_cylinder("WaterHatch", 0.34, 0.36, 0.16, 16, m_iron, loc=(0, hitch_y + t_len + 0.04, 2.32)))
     back_y = hitch_y + t_len + 0.36
-    for lx in (0.58, 0.92):
-        t_parts.append(make_cylinder(f"LadderRail_{lx}", 0.022, 0.022, 1.42, 6, m_iron, loc=(lx, back_y, 1.56)))
+    t_parts = []
+    # Heavy underframe + timber rear buffer beam + iron knuckle coupler + hanging safety chains!
+    t_parts.append(make_box("TenderFrame", (2.06, t_len + 0.32, 0.28), m_iron, loc=(0, t_cy, 0.82), bevel=0.04))
+    t_parts.append(make_box("RearBufferBeam", (2.28, 0.24, 0.32), m_wood, loc=(0, back_y + 0.12, 0.82), bevel=0.03))
+    t_parts.append(make_box("RearCoupler", (0.30, 0.34, 0.22), m_iron, loc=(0, back_y + 0.34, 0.82), bevel=0.03))
+    for sx in (-0.65, 0.65):
+        t_parts.append(make_tube(f"RearChain_{sx}", [(sx, back_y + 0.24, 0.78), (sx * 0.75, back_y + 0.28, 0.56), (sx * 0.45, back_y + 0.24, 0.76)], 0.024, m_iron, segs=5))
+
+    # HOLLOW RECESSED COAL BUNKER WALLS (replaces solid box!) + embossed vertical rivet ribs & brass livery belt!
+    t_parts.append(make_box("TenderFloor", (2.06, t_len, 0.64), m_pri, loc=(0, t_cy, 1.24), bevel=0.05))
+    t_parts.append(make_box("TenderRearDeck", (2.06, 0.92, 1.28), m_pri, loc=(0, back_y - 0.46, 1.56), bevel=0.06))
+    for sx in (-0.96, 0.96):
+        t_parts.append(make_box(f"BunkerWall_{sx}", (0.16, t_len, 1.32), m_pri, loc=(sx, t_cy, 1.58), bevel=0.04))
+        # Raised brass side livery stripe & vertical corner angle irons
+        t_parts.append(make_box(f"TenderStripe_{sx}", (0.06, t_len - 0.16, 0.11), m_brass, loc=(sx + (0.09 if sx > 0 else -0.09), t_cy, 1.62), bevel=0.015))
+    # Flared scalloped Victorian upper coping rim wrapping all 4 edges cleanly!
+    for sx in (-1.06, 1.06):
+        t_parts.append(make_box(f"CopingSide_{sx}", (0.24, t_len + 0.22, 0.15), m_sec, loc=(sx, t_cy, 2.26), rot=(0, -0.35 if sx > 0 else 0.35, 0), bevel=0.03))
+    t_parts.append(make_box("CopingRear", (2.34, 0.24, 0.15), m_sec, loc=(0, back_y + 0.04, 2.26), rot=(0.35, 0, 0), bevel=0.03))
+    t_parts.append(make_box("CopingFront", (2.32, 0.20, 0.14), m_sec, loc=(0, hitch_y + 0.32, 2.24), rot=(-0.3, 0, 0), bevel=0.03))
+
+    # Multi-chunk angular gleaming anthracite coal mound + fireman's brass-ferrule coal shovel!
+    coal_chunks = [
+        ((0.0, t_cy - 0.32, 2.15), (0.86, 1.05, 0.56)),
+        ((-0.44, t_cy - 0.65, 2.08), (0.48, 0.55, 0.44)),
+        ((0.46, t_cy - 0.52, 2.10), (0.50, 0.62, 0.42)),
+        ((0.08, t_cy + 0.22, 2.05), (0.64, 0.48, 0.38)),
+        ((-0.36, t_cy + 0.05, 2.18), (0.42, 0.44, 0.36)),
+        ((0.35, t_cy - 0.12, 2.26), (0.38, 0.42, 0.34)),
+    ]
+    for ci, (cloc, csc) in enumerate(coal_chunks):
+        cbm = bmesh.new()
+        bmesh.ops.create_icosphere(cbm, subdivisions=1, radius=1.0)
+        for v in cbm.verts:
+            j = 0.80 + 0.32 * math.sin(v.co.x * 6.4 + ci * 2.1) * math.cos(v.co.y * 5.8 - v.co.z * 5.2)
+            v.co.x *= csc[0] * j
+            v.co.y *= csc[1] * j
+            v.co.z *= csc[2] * j
+        c_obj = create_mesh_obj(f"CoalChunk_{ci}", cbm, m_coal, loc=cloc)
+        t_parts.append(c_obj)
+    # Fireman's coal shovel planted upright at an angle in the coal heap!
+    t_parts.append(make_cylinder("ShovelHandle", 0.028, 0.028, 1.15, 6, m_wood, loc=(0.42, t_cy + 0.12, 2.62), rot=(0.35, 0.22, 0)))
+    t_parts.append(make_box("ShovelGrip", (0.16, 0.04, 0.04), m_iron, loc=(0.54, t_cy + 0.30, 3.10), rot=(0.35, 0.22, 0), bevel=0.01))
+
+    # Rich Rear Deck Dressing: Water-Fill Manhole + Wooden Tool Locker + Iron Handbrake Wheel + Boarding Ladder!
+    t_parts.append(make_cylinder("WaterHatch", 0.34, 0.36, 0.18, 14, m_iron, loc=(-0.22, back_y - 0.42, 2.26)))
+    t_parts.append(make_box("ToolLocker", (0.76, 0.44, 0.36), m_wood, loc=(0.44, back_y - 0.44, 2.34), bevel=0.03))
+    t_parts.append(make_box("ToolHasp", (0.12, 0.46, 0.10), m_brass, loc=(0.44, back_y - 0.44, 2.40), bevel=0.01))
+    # Vertical iron handbrake shaft + spoked wheel on rear-left corner
+    t_parts.append(make_cylinder("BrakeShaft", 0.032, 0.032, 1.15, 8, m_iron, loc=(-0.82, back_y + 0.08, 2.15)))
+    t_parts.append(
+        make_lathe(
+            "BrakeWheelRim",
+            [(0.22, -0.025), (0.28, -0.025), (0.28, 0.025), (0.22, 0.025)],
+            14,
+            m_iron,
+            loc=(-0.82, back_y + 0.08, 2.72),
+            close_caps=False,
+        )
+    )
+    for bsp in range(4):
+        t_parts.append(make_box(f"BrakeSpoke_{bsp}", (0.50, 0.03, 0.03), m_iron, loc=(-0.82, back_y + 0.08, 2.72), rot=(0, 0, bsp * math.pi / 4)))
+
+    # Rear Boarding Iron Ladder
+    for lx in (0.56, 0.90):
+        t_parts.append(make_cylinder(f"LadderRail_{lx}", 0.024, 0.024, 1.48, 6, m_iron, loc=(lx, back_y + 0.06, 1.56)))
     for r_i in range(5):
-        t_parts.append(make_cylinder(f"LadderRung_{r_i}", 0.018, 0.018, 0.36, 6, m_iron, loc=(0.75, back_y, 1.0 + r_i * 0.28), rot=(0, math.pi / 2, 0)))
-    # Sculpted glossy anthracite coal heap (displaced multi-chunk mound!)
-    coal_bm = bmesh.new()
-    bmesh.ops.create_icosphere(coal_bm, subdivisions=2, radius=0.95)
-    for v in coal_bm.verts:
-        jitter = 0.86 + 0.24 * math.sin(v.co.x * 7.1 + v.co.y * 5.3) * math.cos(v.co.z * 6.4)
-        v.co.x *= 0.90 * jitter
-        v.co.y *= t_len * 0.36 * jitter
-        v.co.z = max(-0.1, v.co.z * 0.56 * jitter)
-    t_parts.append(create_mesh_obj("CoalPile", coal_bm, m_coal, loc=(0, t_cy - 0.16, 2.26)))
-    # Ornate Brass Ruby Tail Lantern
-    t_parts.append(make_box("TailLampHousing", (0.24, 0.22, 0.32), m_brass, loc=(0, back_y + 0.04, 1.94), bevel=0.035))
-    t_parts.append(make_sphere("TailLampLens", 0.105, 10, 8, m_tail, loc=(0, back_y + 0.15, 1.94)))
+        t_parts.append(make_cylinder(f"LadderRung_{r_i}", 0.020, 0.020, 0.36, 6, m_iron, loc=(0.73, back_y + 0.06, 1.0 + r_i * 0.28), rot=(0, math.pi / 2, 0)))
+
+    # Twin Corner Brass Ruby Marker Lanterns + Ornate Center Rear Brass Backup Lamp!
+    for sx in (-0.98, 0.98):
+        t_parts.append(make_cylinder(f"RearMarker_{sx}", 0.10, 0.11, 0.26, 10, m_brass, loc=(sx, back_y + 0.10, 2.38)))
+        t_parts.append(make_sphere(f"RearMarkerLens_{sx}", 0.072, 8, 6, m_tail, loc=(sx, back_y + 0.20, 2.38)))
+    t_parts.append(make_box("TailLampHousing", (0.30, 0.26, 0.38), m_brass, loc=(0, back_y + 0.08, 1.90), bevel=0.035))
+    t_parts.append(make_sphere("TailLampLens", 0.12, 10, 8, m_tail, loc=(0, back_y + 0.21, 1.90)))
+    # Brass rear nameplate frame on tender back
+    t_parts.append(make_box("RearNumberBadge", (0.72, 0.06, 0.26), m_brass, loc=(0, back_y + 0.03, 1.38), bevel=0.015))
 
     join_objects(t_parts, "TenderBodyMesh", parent=tender_pivot, pivot_world=(0, hitch_y, 0))
     for twi, twy in enumerate((hitch_y + 1.15, hitch_y + t_len - 0.22)):
@@ -1082,7 +1225,7 @@ def build_classic_loco_glb():
     export_glb("loco_classic.glb")
 
 
-# ==================== 3. ART DECO DREYFUSS / MALLARD BULLET STREAMLINER ====================
+# ==================== 3. ART DECO DREYFUSS / LOEWY BULLET STREAMLINER ====================
 
 
 def build_streamliner_glb():
@@ -1091,26 +1234,28 @@ def build_streamliner_glb():
     m_sec = make_mat("Mat_Secondary", (0.86, 0.24, 0.18), metallic=0.72, roughness=0.22)
     m_iron = make_mat("Mat_Iron", (0.12, 0.14, 0.18), metallic=0.75, roughness=0.42)
     m_steel = make_mat("Mat_Steel", (0.88, 0.91, 0.95), metallic=0.95, roughness=0.14)
+    m_brass = make_mat("Mat_Brass", (0.88, 0.66, 0.24), metallic=0.90, roughness=0.20)
     m_wheel = make_mat("Mat_Wheel", (0.76, 0.20, 0.16), metallic=0.55, roughness=0.30)
     m_glass = make_mat("Mat_Glass", (0.08, 0.14, 0.22), metallic=0.82, roughness=0.06)
     m_glow = make_mat("Mat_Glow", (1.0, 0.96, 0.82), roughness=0.1, emission=(1.0, 0.88, 0.56), emission_strength=2.6)
     m_tail = make_mat("Mat_Tail", (1.0, 0.16, 0.12), roughness=0.2, emission=(1.0, 0.12, 0.08), emission_strength=2.0)
+    m_saddle = make_mat("Mat_Saddle", (0.46, 0.24, 0.12), roughness=0.78)
+    m_blanket = make_mat("Mat_Blanket", (0.78, 0.22, 0.16), roughness=0.90)
 
     root = bpy.data.objects.new("StreamlinerRoot", None)
     bpy.context.scene.collection.objects.link(root)
 
     body_parts = []
-    # Sweeping Subsurf-sculpted Dreyfuss torpedo aerodynamic shroud!
+    # Sweeping Dreyfuss / Raymond Loewy S1 aerodynamic torpedo bullet shroud!
     shroud_bm = bmesh.new()
-    # Profile from nose (-Y = -4.2) to cab rear (+Y = +3.1)
     stations = [
-        (-4.35, 0.18, 1.35, 0.35),
-        (-3.90, 0.72, 1.50, 0.78),
-        (-3.15, 1.06, 1.62, 1.10),
-        (-2.00, 1.15, 1.68, 1.20),
-        (0.50, 1.16, 1.70, 1.22),
-        (2.85, 1.16, 1.70, 1.22),
-        (3.15, 1.04, 1.68, 1.12),
+        (-4.55, 0.20, 1.32, 0.34),
+        (-4.05, 0.78, 1.48, 0.80),
+        (-3.20, 1.12, 1.62, 1.12),
+        (-2.00, 1.18, 1.68, 1.22),
+        (0.50, 1.20, 1.72, 1.24),
+        (2.85, 1.20, 1.72, 1.24),
+        (3.22, 1.06, 1.68, 1.12),
     ]
     rings = []
     for y_pos, rx, cz, rz in stations:
@@ -1119,9 +1264,8 @@ def build_streamliner_glb():
             a = (i / 20) * math.tau
             x = math.cos(a) * rx
             z = cz + math.sin(a) * rz
-            # Flat skirted lower edge at z = 0.58
-            if z < 0.58:
-                z = 0.58
+            if z < 0.62:
+                z = 0.62
             ring.append(shroud_bm.verts.new((x, y_pos, z)))
         rings.append(ring)
     for j in range(len(rings) - 1):
@@ -1136,44 +1280,74 @@ def build_streamliner_glb():
     set_smooth(shroud)
     body_parts.append(shroud)
 
-    # Dorsal Art-Deco speed fin sweeping from bullet nose to cab!
-    body_parts.append(make_box("DorsalFin", (0.14, 5.6, 0.44), m_sec, loc=(0, -0.55, 2.94), bevel=0.05, segs=3))
-    # Triple swept stainless-chrome speed-fluting ribs wrapping nose to rear!
+    # Iconic Dreyfuss Nose Chrome Waterfall Grille Slats (7 curved Art Deco nose ribs!)
+    for gi in range(-3, 4):
+        gx = gi * 0.14
+        body_parts.append(
+            make_tube(
+                f"NoseGrille_{gi}",
+                [(gx * 0.45, -4.48 + abs(gi) * 0.08, 1.58), (gx * 0.85, -4.34 + abs(gi) * 0.10, 1.10), (gx * 0.95, -4.15 + abs(gi) * 0.10, 0.52)],
+                0.034,
+                m_steel,
+                segs=6,
+            )
+        )
+    # Swept aerodynamic lower nose plow splitter
+    body_parts.append(make_box("AeroPlow", (2.15, 0.85, 0.24), m_steel, loc=(0, -3.95, 0.46), rot=(0.24, 0, 0), bevel=0.06))
+
+    # Tall Sculpted Dorsal Art-Deco Speed Fin sweeping from nose to cockpit!
+    body_parts.append(make_box("DorsalFin", (0.16, 4.9, 0.54), m_sec, loc=(0, -1.05, 2.98), bevel=0.05, segs=2))
+    body_parts.append(make_box("DorsalFinTrim", (0.22, 4.7, 0.09), m_steel, loc=(0, -1.05, 3.24), bevel=0.02))
+
+    # Swept Stainless-Chrome Art Deco Speed-Wings + 4 Glowing Engine Vent Portholes along both flanks!
     for sx in (-1, 1):
-        for rz in (1.18, 1.40, 1.62):
+        for rz in (1.12, 1.38, 1.64):
             body_parts.append(
                 make_tube(
                     f"ChromeRib_{sx}_{rz}",
                     [
-                        (sx * 0.22, -4.22, rz),
-                        (sx * 0.94, -3.55, rz),
-                        (sx * 1.17, -2.0, rz),
-                        (sx * 1.17, 2.95, rz),
+                        (sx * 0.24, -4.38, rz),
+                        (sx * 1.02, -3.60, rz),
+                        (sx * 1.24, -1.8, rz),
+                        (sx * 1.24, 3.05, rz),
                     ],
-                    0.042,
+                    0.048,
                     m_steel,
-                    segs=8,
+                    segs=6,
                 )
             )
-    # Raked V-windshield cab canopy
-    body_parts.append(make_box("Windshield", (1.96, 0.92, 0.62), m_glass, loc=(0, 1.55, 2.52), rot=(0.34, 0, 0), bevel=0.10, segs=3))
-    # Recessed torpedo chrome headlamp bezel & lens
-    body_parts.append(make_cylinder("StreamLampLens", 0.26, 0.26, 0.18, 18, m_glow, loc=(0, -4.18, 1.98), rot=(math.pi / 2, 0, 0)))
+        # Flared Deco side-wing fairing blades
+        body_parts.append(make_box(f"SideWing_{sx}", (0.16, 3.8, 0.24), m_sec, loc=(sx * 1.26, -0.4, 1.98), bevel=0.04))
+        for py in (-1.4, -0.5, 0.4):
+            body_parts.append(make_cylinder(f"VentRing_{sx}_{py}", 0.18, 0.18, 0.12, 10, m_steel, loc=(sx * 1.15, py, 2.34), rot=(0, math.pi / 2, 0)))
+            body_parts.append(make_cylinder(f"VentGlow_{sx}_{py}", 0.12, 0.12, 0.14, 10, m_glow, loc=(sx * 1.16, py, 2.34), rot=(0, math.pi / 2, 0)))
+
+    # Split Raked Art Deco V-Windshield with Chrome Center Divider!
+    body_parts.append(make_box("Windshield", (2.02, 0.96, 0.68), m_glass, loc=(0, 1.28, 2.62), rot=(0.38, 0, 0), bevel=0.10, segs=2))
+    body_parts.append(make_box("WindshieldDivider", (0.12, 1.02, 0.72), m_steel, loc=(0, 1.26, 2.64), rot=(0.38, 0, 0), bevel=0.02))
+
+    # Recessed Torpedo Chrome Cyclops Headlamp + Swept Bezel
+    body_parts.append(make_cylinder("StreamLampLens", 0.28, 0.28, 0.20, 16, m_glow, loc=(0, -4.34, 1.98), rot=(math.pi / 2, 0, 0)))
     body_parts.append(
         make_lathe(
             "StreamLampBezel",
-            [(0.24, -0.06), (0.34, -0.02), (0.34, 0.08), (0.24, 0.08)],
-            20,
+            [(0.26, -0.06), (0.38, -0.02), (0.38, 0.10), (0.26, 0.10)],
+            18,
             m_steel,
-            loc=(0, -4.18, 1.98),
+            loc=(0, -4.34, 1.98),
             rot=(math.pi / 2, 0, 0),
             close_caps=False,
         )
     )
-    # Integrated aero exhaust stack cowl
-    body_parts.append(make_cylinder("AeroStack", 0.26, 0.20, 0.46, 16, m_iron, loc=(0, -1.65, 2.95)))
-    # Undercarriage frame
-    body_parts.append(make_box("StreamFrame", (1.62, 6.4, 0.40), m_iron, loc=(0, -0.2, 0.68), bevel=0.04))
+    body_parts.append(make_cylinder("AeroStack", 0.28, 0.22, 0.48, 14, m_iron, loc=(0, -1.65, 3.04)))
+    body_parts.append(make_box("StreamFrame", (1.62, 6.6, 0.40), m_iron, loc=(0, -0.2, 0.68), bevel=0.04))
+
+    # Racing Western Leather Saddle strapped onto the Streamliner's rear dorsal deck!
+    sad_y = 2.02
+    body_parts.append(make_box("StreamBlanket", (1.26, 1.12, 0.08), m_blanket, loc=(0, sad_y, 2.94), bevel=0.02))
+    body_parts.append(make_box("StreamSaddle", (0.76, 0.86, 0.16), m_saddle, loc=(0, sad_y, 3.04), bevel=0.05))
+    body_parts.append(make_box("StreamCantle", (0.72, 0.18, 0.28), m_saddle, loc=(0, sad_y + 0.36, 3.16), rot=(0.25, 0, 0), bevel=0.04))
+    body_parts.append(make_cylinder("StreamHorn", 0.048, 0.078, 0.18, 10, m_brass, loc=(0, sad_y - 0.38, 3.26)))
 
     join_objects(body_parts, "LocoBody", parent=root, pivot_world=(0, 0, 0))
 
@@ -1185,20 +1359,25 @@ def build_streamliner_glb():
         rod = make_box(f"Rod_{si}", (0.08, 3.1, 0.11), m_steel, loc=(sx, 0.3, 0.72), bevel=0.02)
         join_objects([rod], f"Rod_{si}", parent=root, pivot_world=(sx, 0.3, 0.72))
 
-    # Matching aerodynamic streamlined tender
-    hitch_y = 3.32
+    # Tapered Boat-Tail Art Deco Observation Tender with 3 Swept Chrome Tail Fins + Twin Ruby Turbines!
+    hitch_y = 3.36
     tender_pivot = bpy.data.objects.new("Tender", None)
     bpy.context.scene.collection.objects.link(tender_pivot)
     tender_pivot.location = (0, hitch_y, 0)
     tender_pivot.parent = root
 
     t_parts = []
-    t_body = make_box("AeroTenderBody", (2.18, 3.35, 1.88), m_pri, loc=(0, hitch_y + 1.85, 1.56), bevel=0.18, segs=3)
+    t_body = make_box("AeroTenderBody", (2.22, 3.45, 1.92), m_pri, loc=(0, hitch_y + 1.85, 1.56), bevel=0.22, segs=2)
     add_subsurf(t_body, 1)
     t_parts.append(t_body)
-    for sx in (-1.10, 1.10):
-        t_parts.append(make_cylinder(f"TenderTrim_{sx}", 0.04, 0.04, 3.25, 8, m_steel, loc=(sx, hitch_y + 1.85, 1.40), rot=(math.pi / 2, 0, 0)))
-    t_parts.append(make_sphere("AeroTailLamp", 0.11, 10, 8, m_tail, loc=(0, hitch_y + 3.55, 1.92)))
+    # 3 Swept Art Deco tail fins (center dorsal + twin side flare fins!)
+    t_parts.append(make_box("TailFinCenter", (0.14, 2.8, 0.52), m_sec, loc=(0, hitch_y + 2.15, 2.66), rot=(-0.12, 0, 0), bevel=0.04))
+    for sx in (-1.08, 1.08):
+        t_parts.append(make_box(f"TailFinSide_{sx}", (0.14, 2.9, 0.36), m_sec, loc=(sx, hitch_y + 2.05, 1.96), bevel=0.04))
+        t_parts.append(make_cylinder(f"TenderTrim_{sx}", 0.048, 0.048, 3.35, 8, m_steel, loc=(sx * 1.05, hitch_y + 1.85, 1.38), rot=(math.pi / 2, 0, 0)))
+        t_parts.append(make_cylinder(f"TailPod_{sx}", 0.16, 0.14, 0.42, 10, m_steel, loc=(sx * 0.72, hitch_y + 3.52, 1.62), rot=(math.pi / 2, 0, 0)))
+        t_parts.append(make_sphere(f"TailPodGlow_{sx}", 0.11, 8, 6, m_tail, loc=(sx * 0.72, hitch_y + 3.72, 1.62)))
+    t_parts.append(make_sphere("AeroTailLamp", 0.14, 10, 8, m_tail, loc=(0, hitch_y + 3.62, 2.08)))
     join_objects(t_parts, "TenderBodyMesh", parent=tender_pivot, pivot_world=(0, hitch_y, 0))
 
     for twi, twy in enumerate((hitch_y + 1.05, hitch_y + 2.65)):
@@ -1864,6 +2043,55 @@ def build_cliff_outcrop_glb():
     export_glb("cliff_outcrop.glb", ao_radius=3.2, ao_strength=0.50, ground_h=1.5, uv_scale=0.18)
 
 
+# ==================== 16. FRONTIER TELEGRAPH POLE WITH GLASS INSULATORS ====================
+
+
+def build_telegraph_pole_glb():
+    reset_scene()
+    m_wood = make_mat("Mat_Timber", (0.44, 0.29, 0.17), roughness=0.90)
+    m_iron = make_mat("Mat_Iron", (0.18, 0.19, 0.22), metallic=0.72, roughness=0.48)
+    m_glass = make_mat("Mat_Insulator", (0.28, 0.78, 0.82), roughness=0.18)
+
+    parts = []
+    # Weathered tapered frontier pole extending -0.8m below grade + slight organic lean!
+    parts.append(make_cylinder("MainPole", 0.24, 0.15, 8.6, 8, m_wood, loc=(0, 0, 3.5), rot=(0.03, -0.02, 0)))
+    # Double wooden telegraph crossarms + diagonal iron braces + glowing turquoise glass insulators!
+    for arm_z, arm_w in [(7.25, 2.3), (6.45, 1.8)]:
+        parts.append(make_box(f"CrossArm_{arm_z}", (arm_w, 0.16, 0.18), m_wood, loc=(0, 0, arm_z), bevel=0.02))
+        for sx in (-1, 1):
+            parts.append(make_box(f"Brace_{arm_z}_{sx}", (0.65, 0.05, 0.05), m_iron, loc=(sx * 0.34, 0.06, arm_z - 0.28), rot=(0, sx * 0.78, 0)))
+            parts.append(make_cylinder(f"Insulator_{arm_z}_{sx}", 0.065, 0.045, 0.14, 8, m_glass, loc=(sx * (arm_w * 0.42), 0, arm_z + 0.14)))
+    join_objects(parts, "TelegraphPole", pivot_world=(0, 0, 0))
+    export_glb("telegraph_pole.glb", ao_radius=1.2, ao_strength=0.44, ground_h=0.9)
+
+
+# ==================== 17. ROLLING DESERT TUMBLEWEED ====================
+
+
+def build_tumbleweed_glb():
+    reset_scene()
+    m_twig = make_mat("Mat_Twig", (0.58, 0.42, 0.24), roughness=0.92)
+    parts = []
+    # Tangled spherical desert twig lattice (crisp comic-book desert silhouette!)
+    for i in range(10):
+        a = (i / 10) * math.tau
+        tilt = (i % 3 - 1) * 0.75
+        pts = []
+        for k in range(9):
+            th = (k / 8) * math.tau
+            r = 0.62 + 0.14 * math.sin(th * 3 + i)
+            x = math.cos(th) * r
+            y = math.sin(th) * r * math.cos(tilt)
+            z = math.sin(th) * r * math.sin(tilt)
+            # Rotate around Z by a
+            rx = x * math.cos(a) - y * math.sin(a)
+            ry = x * math.sin(a) + y * math.cos(a)
+            pts.append((rx, ry, z))
+        parts.append(make_tube(f"TwigLoop_{i}", pts, 0.028, m_twig, segs=4))
+    join_objects(parts, "Tumbleweed", pivot_world=(0, 0, 0))
+    export_glb("tumbleweed.glb", ao_radius=0.8, ao_strength=0.45, ground_h=0.0)
+
+
 if __name__ == "__main__":
     print(f"Building Iron Horses studio GLB assets with Blender {bpy.app.version_string}...")
     build_cowboy_glb()
@@ -1881,4 +2109,6 @@ if __name__ == "__main__":
     build_hay_bale_glb()
     build_water_trough_glb()
     build_cliff_outcrop_glb()
-    print("All 15 UV-mapped studio GLB assets generated with BVH-baked painterly AO!")
+    build_telegraph_pole_glb()
+    build_tumbleweed_glb()
+    print("All 17 UV-mapped studio GLB assets generated with BVH-baked painterly AO!")

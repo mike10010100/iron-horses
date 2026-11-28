@@ -135,16 +135,26 @@ export function createCowboyVisual(
   let upperBody: THREE.Object3D;
   let leftLeg: THREE.Object3D;
   let rightLeg: THREE.Object3D;
+  let leftShin: THREE.Object3D | null = null;
+  let rightShin: THREE.Object3D | null = null;
+  let leftArm: THREE.Object3D | null = null;
   let rightArm: THREE.Object3D;
+  let scarfTail: THREE.Object3D | null = null;
   let upperBaseY = 0.86;
   let legBaseY = 0.84;
+  let leftLegBaseX = -0.145;
+  let rightLegBaseX = 0.145;
 
-  // Prefer the sculpted Blender 5.0 `cowboy.glb` studio character converted to crisp graphic-novel cel shading!
+  // Prefer the sculpted Blender 5.0 `cowboy.glb` studio character with 2-bone knees, Navajo serape poncho, rein arm & fluttering scarf!
   const studioClone = getStudioModelClone('cowboy');
   const studioUpper = studioClone?.getObjectByName('UpperBody') ?? null;
   const studioLeftLeg = studioClone?.getObjectByName('LeftLeg') ?? null;
   const studioRightLeg = studioClone?.getObjectByName('RightLeg') ?? null;
+  const studioLeftShin = studioClone?.getObjectByName('LeftShin') ?? null;
+  const studioRightShin = studioClone?.getObjectByName('RightShin') ?? null;
+  const studioLeftArm = studioClone?.getObjectByName('LeftArm') ?? null;
   const studioRightArm = studioClone?.getObjectByName('RightArm') ?? null;
+  const studioScarf = studioClone?.getObjectByName('ScarfTail') ?? null;
 
   if (studioClone && studioUpper && studioLeftLeg && studioRightLeg && studioRightArm) {
     const toonCache = new Map<string, THREE.MeshToonMaterial>();
@@ -152,8 +162,11 @@ export function createCowboyVisual(
       const key = `${mat.name}-${hasVertexCol ? 'vc' : 'novc'}`;
       let cached = toonCache.get(key);
       if (!cached) {
-        const baseCol =
-          mat.name === 'Mat_Hat'
+        const isPoncho = mat.name === 'Mat_Poncho';
+        const isLeather = mat.name === 'Mat_Chaps' || mat.name === 'Mat_Vest' || mat.name === 'Mat_Hat';
+        const baseCol = isPoncho
+          ? new THREE.Color('#ffffff')
+          : mat.name === 'Mat_Hat'
             ? new THREE.Color(hatColor)
             : mat.name === 'Mat_Shirt'
               ? new THREE.Color(shirtColor)
@@ -162,6 +175,11 @@ export function createCowboyVisual(
                 : new THREE.Color('#c8a888');
         cached = new THREE.MeshToonMaterial({
           color: baseCol,
+          map: isPoncho
+            ? (options.textures?.serapePoncho ?? null)
+            : isLeather
+              ? (options.textures?.tooledLeather ?? null)
+              : null,
           gradientMap: toonGrad,
           vertexColors: hasVertexCol,
         });
@@ -188,9 +206,15 @@ export function createCowboyVisual(
     upperBody = studioUpper;
     leftLeg = studioLeftLeg;
     rightLeg = studioRightLeg;
+    leftShin = studioLeftShin;
+    rightShin = studioRightShin;
+    leftArm = studioLeftArm;
     rightArm = studioRightArm;
+    scarfTail = studioScarf;
     upperBaseY = upperBody.position.y;
     legBaseY = leftLeg.position.y;
+    leftLegBaseX = leftLeg.position.x;
+    rightLegBaseX = rightLeg.position.x;
   } else {
     // Procedural fallback when `.glb` is not loaded (e.g. offline/unit tests)
     const fallbackUpper = new THREE.Group();
@@ -381,26 +405,39 @@ export function createCowboyVisual(
       rideDrift = driftAngle;
     },
     update(dt, speed, spinningLasso, ropeStartWorld, ropeEndWorld, tension) {
+      rideBobPhase += dt * (rideMounted ? 5.0 + rideSpeed * 0.65 : 3.2 + speed * 0.4);
+
       if (rideMounted) {
-        // Authentic seated Western saddle posture: straddling the boiler saddle, leaning forward & banking into drifts!
-        rideBobPhase += dt * (4.5 + rideSpeed * 0.62);
+        // Seated DEEP inside the leather saddle pocket: pelvis sits flush on saddle seat, thighs straddle outside saddle, knees bend straight into brass stirrups, left glove steers reins!
         const chugBounce =
           rideSpeed > 0.6 ? Math.sin(rideBobPhase) * 0.032 : Math.sin(rideBobPhase * 0.5) * 0.01;
-        leftLeg.position.y = legBaseY - 0.24;
-        rightLeg.position.y = legBaseY - 0.24;
-        leftLeg.rotation.set(-0.76, 0, -0.34);
-        rightLeg.rotation.set(-0.76, 0, 0.34);
-        upperBody.position.y = upperBaseY - 0.26 + chugBounce;
+        const seatDrop = 0.72;
+        leftLeg.position.set(leftLegBaseX - 0.1, legBaseY - seatDrop, 0.02);
+        rightLeg.position.set(rightLegBaseX + 0.1, legBaseY - seatDrop, 0.02);
+        leftLeg.rotation.set(-0.62, 0, -0.44);
+        rightLeg.rotation.set(-0.62, 0, 0.44);
+        if (leftShin) leftShin.rotation.set(0.86, 0, 0.28);
+        if (rightShin) rightShin.rotation.set(0.86, 0, -0.28);
+        upperBody.position.y = upperBaseY - seatDrop + chugBounce;
 
-        const targetPitch = ropeEndWorld ? -(0.16 + tension * 0.28) : 0.16 + Math.min(0.2, rideSpeed * 0.008);
+        // Left arm reaches forward gripping the leather reins & visibly pulls when steering/drifting!
+        if (leftArm) {
+          leftArm.rotation.set(-0.96, 0.14, 0.22 - rideDrift * 0.45);
+        }
+
+        const targetPitch = ropeEndWorld
+          ? -(0.14 + tension * 0.28)
+          : 0.12 + Math.min(0.22, rideSpeed * 0.008);
         const targetRoll = -rideDrift * 0.42;
         upperBody.rotation.x += (targetPitch - upperBody.rotation.x) * Math.min(1, dt * 10);
         upperBody.rotation.z += (targetRoll - upperBody.rotation.z) * Math.min(1, dt * 10);
       } else {
-        leftLeg.position.y = legBaseY;
-        rightLeg.position.y = legBaseY;
+        leftLeg.position.set(leftLegBaseX, legBaseY, 0);
+        rightLeg.position.set(rightLegBaseX, legBaseY, 0);
         leftLeg.rotation.z = 0;
         rightLeg.rotation.z = 0;
+        if (leftShin) leftShin.rotation.z = 0;
+        if (rightShin) rightShin.rotation.z = 0;
         upperBody.rotation.z *= Math.max(0, 1 - 10 * dt);
 
         if (speed > 0.4) {
@@ -408,15 +445,30 @@ export function createCowboyVisual(
           const swing = Math.sin(walkPhase) * 0.62;
           leftLeg.rotation.x = swing;
           rightLeg.rotation.x = -swing;
+          if (leftShin) leftShin.rotation.x = Math.max(0, -swing) * 0.85;
+          if (rightShin) rightShin.rotation.x = Math.max(0, swing) * 0.85;
+          if (leftArm) leftArm.rotation.set(-swing * 0.58, 0, 0);
           upperBody.position.y = upperBaseY + Math.abs(Math.sin(walkPhase)) * 0.04;
         } else {
           leftLeg.rotation.x *= 0.85;
           rightLeg.rotation.x *= 0.85;
+          if (leftShin) leftShin.rotation.x *= 0.85;
+          if (rightShin) rightShin.rotation.x *= 0.85;
+          if (leftArm) leftArm.rotation.x *= 0.85;
           upperBody.position.y = upperBaseY;
         }
 
         const targetLean = ropeEndWorld ? -(0.18 + tension * 0.34) : speed > 12 ? 0.14 : 0;
         upperBody.rotation.x += (targetLean - upperBody.rotation.x) * Math.min(1, dt * 10);
+      }
+
+      // Expressive wind-fluttering red neckerchief scarf tails streaming behind the rider!
+      if (scarfTail) {
+        const windSpeed = rideMounted ? rideSpeed : speed;
+        const lift = 0.18 + Math.min(0.68, windSpeed * 0.026);
+        scarfTail.rotation.x =
+          lift + Math.sin(rideBobPhase * 1.6) * (0.1 + Math.min(0.18, windSpeed * 0.008));
+        scarfTail.rotation.z = Math.cos(rideBobPhase * 1.25) * 0.14 - (rideMounted ? rideDrift * 0.55 : 0);
       }
 
       if (spinningLasso) {
@@ -425,7 +477,7 @@ export function createCowboyVisual(
         rightArm.rotation.x = -Math.PI * 0.86;
       } else {
         spinLoop.visible = false;
-        rightArm.rotation.x = ropeEndWorld ? -Math.PI * 0.45 : rideMounted ? -0.35 : 0;
+        rightArm.rotation.x = ropeEndWorld ? -Math.PI * 0.45 : rideMounted ? -0.42 : 0;
       }
 
       if (ropeStartWorld && ropeEndWorld) {

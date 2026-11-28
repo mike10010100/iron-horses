@@ -587,7 +587,7 @@ export function createLocomotiveVisual(
     });
 
     const studioSteelMat = new THREE.MeshToonMaterial({
-      color: '#dce4ef',
+      color: isStreamliner ? '#c6c9ce' : '#969ba2',
       gradientMap: toonGrad,
       vertexColors: true,
     });
@@ -605,14 +605,22 @@ export function createLocomotiveVisual(
     });
 
     const studioSaddleMat = new THREE.MeshToonMaterial({
-      color: '#7a4522',
-      map: textures?.woodPlank ?? null,
+      color: '#8f5228',
+      map: textures?.tooledLeather ?? textures?.woodPlank ?? null,
       gradientMap: toonGrad,
       vertexColors: true,
     });
 
     const studioBlanketMat = new THREE.MeshToonMaterial({
-      color: '#c93c2b',
+      color: '#ffffff',
+      map: textures?.serapePoncho ?? null,
+      gradientMap: toonGrad,
+      vertexColors: true,
+    });
+
+    const studioWoodMat = new THREE.MeshToonMaterial({
+      color: '#a37144',
+      map: textures?.woodPlank ?? null,
       gradientMap: toonGrad,
       vertexColors: true,
     });
@@ -633,6 +641,7 @@ export function createLocomotiveVisual(
       Mat_Glass: studioGlassMat,
       Mat_Saddle: studioSaddleMat,
       Mat_Blanket: studioBlanketMat,
+      Mat_Wood: studioWoodMat,
     };
 
     const mapSlot = (m: THREE.Material): THREE.Material => slotMats[m.name] ?? m;
@@ -779,8 +788,8 @@ export function createLocomotiveVisual(
       ? new THREE.Vector3(0, 2.65, 1.65)
       : new THREE.Vector3(0, 2.9, 2.44);
     const riderSeatLocal = isStreamliner
-      ? new THREE.Vector3(0, 2.95, -1.75)
-      : new THREE.Vector3(0, 3.68, -1.86);
+      ? new THREE.Vector3(0, 3.08, -2.02)
+      : new THREE.Vector3(0, 3.88, -1.96);
 
     root.scale.setScalar(genome.scale);
 

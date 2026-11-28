@@ -69,6 +69,8 @@ export interface ProceduralTexturePack {
   terrainMeadow: THREE.CanvasTexture;
   terrainRock: THREE.CanvasTexture;
   grassTuftAlpha: THREE.CanvasTexture;
+  serapePoncho: THREE.CanvasTexture;
+  tooledLeather: THREE.CanvasTexture;
   envMap: THREE.Texture | null;
 }
 
@@ -108,6 +110,8 @@ export function createProceduralTextures(): ProceduralTexturePack {
     terrainMeadow: buildIllustratedMeadowTexture(),
     terrainRock: buildIllustratedSandstoneTexture(),
     grassTuftAlpha: buildPaintedGrassTuftTexture(),
+    serapePoncho: buildNavajoSerapeTexture(),
+    tooledLeather: buildTooledLeatherTexture(),
     envMap: null,
   };
 }
@@ -636,4 +640,113 @@ function buildPaintedGrassTuftTexture(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   return tex;
+}
+
+/** Hand-woven Southwestern Navajo Serape Textile for the Cowboy's Poncho & Locomotive Saddle Blanket! */
+function buildNavajoSerapeTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rand = makeSeededRand(1876);
+
+  // Warm cream-ochre wool base
+  ctx.fillStyle = '#e5cf9e';
+  ctx.fillRect(0, 0, size, size);
+
+  // Iconic Southwestern horizontal woven stripes (terracotta, indigo, turquoise, burnt gold!)
+  const bands: [number, number, string][] = [
+    [0, 22, '#b83c28'],
+    [22, 8, '#261a14'],
+    [30, 14, '#2b8a99'],
+    [44, 6, '#f2e4c4'],
+    [50, 28, '#d48d36'],
+    [78, 12, '#243a59'],
+    [90, 24, '#e5cf9e'],
+    [114, 16, '#b83c28'],
+    [130, 8, '#261a14'],
+    [138, 22, '#2b8a99'],
+    [160, 10, '#f2e4c4'],
+    [170, 26, '#c75a2c'],
+    [196, 10, '#243a59'],
+    [206, 22, '#e5cf9e'],
+    [228, 18, '#b83c28'],
+    [246, 10, '#261a14'],
+  ];
+  for (const [y, h, color] of bands) {
+    ctx.fillStyle = color;
+    ctx.fillRect(0, y, size, h);
+  }
+
+  // Hand-drawn geometric Navajo diamond-and-chevron motifs along main bands
+  const drawDiamonds = (cy: number, fill: string) => {
+    ctx.fillStyle = fill;
+    ctx.strokeStyle = '#261812';
+    ctx.lineWidth = 2;
+    for (let x = 0; x <= size; x += 32) {
+      ctx.beginPath();
+      ctx.moveTo(x, cy - 10);
+      ctx.lineTo(x + 12, cy);
+      ctx.lineTo(x, cy + 10);
+      ctx.lineTo(x - 12, cy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  };
+  drawDiamonds(64, '#f2e4c4');
+  drawDiamonds(149, '#f2cf78');
+  drawDiamonds(217, '#2b8a99');
+
+  // Subtle woven wool thread cross-texture
+  for (let i = 0; i < 420; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,248,230,0.16)' : 'rgba(42,24,14,0.18)';
+    ctx.fillRect(x, y, 8 + rand() * 14, 1.5);
+  }
+
+  return finalizeTiledTexture(canvas, 1, 1);
+}
+
+/** Stamped & Stitched Frontier Saddle Leather Texture (for Western Saddle, Chaps, Vest & Stetson!) */
+function buildTooledLeatherTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rand = makeSeededRand(6624);
+
+  ctx.fillStyle = '#c89e72';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle worn leather crease washes
+  for (let i = 0; i < 180; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    ctx.fillStyle = rand() > 0.45 ? 'rgba(72, 38, 18, 0.16)' : 'rgba(255, 232, 198, 0.18)';
+    ctx.beginPath();
+    ctx.ellipse(x, y, 10 + rand() * 26, 6 + rand() * 16, rand() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Hand-tooled Western diamond leather embossing & cream stitch lines
+  ctx.strokeStyle = 'rgba(54, 28, 14, 0.34)';
+  ctx.lineWidth = 1.6;
+  for (let y = 16; y < size; y += 32) {
+    for (let x = 16; x < size; x += 32) {
+      ctx.beginPath();
+      ctx.arc(x, y, 8, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  ctx.strokeStyle = 'rgba(246, 224, 178, 0.55)';
+  ctx.setLineDash([6, 5]);
+  ctx.lineWidth = 2;
+  ctx.strokeRect(8, 8, size - 16, size - 16);
+  ctx.setLineDash([]);
+
+  return finalizeTiledTexture(canvas, 1, 1);
 }

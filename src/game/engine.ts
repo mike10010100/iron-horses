@@ -3501,7 +3501,9 @@ export class IronHorsesEngine {
             getStudioModelClone('juniper_tree') &&
             getStudioModelClone('hay_bale') &&
             getStudioModelClone('water_trough') &&
-            getStudioModelClone('cliff_outcrop'),
+            getStudioModelClone('cliff_outcrop') &&
+            getStudioModelClone('telegraph_pole') &&
+            getStudioModelClone('tumbleweed'),
         ),
       setCameraZoom: (zoom: number) => {
         this.cameraZoom = Math.max(0.28, Math.min(2.1, zoom));
