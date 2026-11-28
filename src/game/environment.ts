@@ -9,6 +9,7 @@ export interface EnvironmentHandles {
   sky: Sky;
   water: Water;
   cloudsGroup: THREE.Group;
+  outlineExcludedObjects: THREE.Object3D[];
   envMap: THREE.Texture | null;
   sunDirection: THREE.Vector3;
   setMirrorHiddenObjects(objs: THREE.Object3D[]): void;
@@ -157,17 +158,25 @@ export function buildFrontierEnvironment(
     envMap = null;
   }
 
-  // 3. Sculpted Painterly Stylized Cumulus Cloud Banks (warm golden cream tops + lavender-peach bellies!)
+  // 3. Sculpted Graphic-Novel Flat-Bottomed Cumulus Cloud Banks (Moebius / Ghibli cel-shaded sky!)
   const cloudsGroup = new THREE.Group();
-  const cloudMat = new THREE.MeshStandardMaterial({
-    color: '#fff1db',
-    emissive: '#d6976c',
-    emissiveIntensity: 0.24,
-    roughness: 0.96,
-    metalness: 0.0,
+  const cloudMat = new THREE.MeshToonMaterial({
+    color: '#fff2dc',
+    emissive: '#d8966a',
+    emissiveIntensity: 0.28,
+    gradientMap: textures.toonGradient,
     fog: false,
   });
   const puffGeo = new THREE.IcosahedronGeometry(1, 2);
+  const pAttr = puffGeo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pAttr.count; i++) {
+    const py = pAttr.getY(i);
+    if (py < -0.15) {
+      // Flat anvil cumulus base for iconic Ghibli / Sable sky silhouettes!
+      pAttr.setY(i, -0.15 + (py + 0.15) * 0.22);
+    }
+  }
+  puffGeo.computeVertexNormals();
 
   let s = 31415;
   const rand = () => {
@@ -251,6 +260,7 @@ export function buildFrontierEnvironment(
     sky,
     water,
     cloudsGroup,
+    outlineExcludedObjects: [sky, cloudsGroup, water],
     envMap,
     sunDirection,
     setMirrorHiddenObjects(objs: THREE.Object3D[]) {

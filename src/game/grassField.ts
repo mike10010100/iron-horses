@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { QualityPreset } from './quality';
 import { HEIGHTMAP_MAX_Y, HEIGHTMAP_MIN_Y, WORLD_HALF_SIZE } from './terrain';
+import type { ProceduralTexturePack } from './textures';
 
 export interface WindGrassHandles {
   mesh: THREE.Mesh;
@@ -16,86 +17,81 @@ export interface WindGrassHandles {
 }
 
 /**
- * Builds a lush 3-blade fanned natural prairie tuft (3 curved tapered blades per instance).
- * At 28,000 instances on ULTRA, this renders 84,000 live wind-swaying 3D grass blades in 1 draw call.
+ * Builds a crossed 2-card slightly curved painterly grass clump (alpha-cutout 7-blade hand-inked tuft per card!).
+ * Replaces spiky geometric triangles with lush Breath-of-the-Wild / Sable illustrated prairie tufts in 1 draw call.
  */
-function createGrassBladeGeometry(): THREE.BufferGeometry {
+function createGrassTuftCardGeometry(): THREE.BufferGeometry {
   const positions: number[] = [];
+  const uvs: number[] = [];
   const heights: number[] = [];
   const indices: number[] = [];
 
-  const blades: { yaw: number; ox: number; oz: number; hScale: number; lean: number; width: number }[] = [
-    { yaw: 0.0, ox: 0.0, oz: 0.0, hScale: 0.96, lean: 0.24, width: 0.095 },
-    { yaw: 2.1, ox: 0.18, oz: -0.1, hScale: 0.82, lean: 0.27, width: 0.086 },
-    { yaw: 4.2, ox: -0.16, oz: 0.13, hScale: 0.72, lean: 0.29, width: 0.078 },
+  const cards = [
+    { yaw: 0.0, ox: 0.0, oz: 0.0, w: 0.78, h: 0.84, arch: 0.16 },
+    { yaw: 1.15, ox: 0.04, oz: -0.04, w: 0.72, h: 0.76, arch: -0.14 },
   ];
 
-  const tSteps = [0, 0.33, 0.68, 1.0];
-  let vertOffset = 0;
-
-  for (const b of blades) {
-    const c = Math.cos(b.yaw);
-    const s = Math.sin(b.yaw);
-    const segs: [number, number, number][] = [
-      [b.width, 0.0, 0.0],
-      [b.width * 0.8, 0.34 * b.hScale, b.lean * 0.18],
-      [b.width * 0.48, 0.72 * b.hScale, b.lean * 0.56],
+  let vOffset = 0;
+  for (const card of cards) {
+    const c = Math.cos(card.yaw);
+    const s = Math.sin(card.yaw);
+    const rows = [
+      { t: 0.0, y: 0.0, z: 0.0, hw: card.w * 0.46 },
+      { t: 0.52, y: card.h * 0.52, z: card.arch * 0.35, hw: card.w * 0.52 },
+      { t: 1.0, y: card.h, z: card.arch, hw: card.w * 0.56 },
     ];
 
-    for (let si = 0; si < segs.length; si++) {
-      const [hw, y, z] = segs[si]!;
-      const t = tSteps[si]!;
+    for (const r of rows) {
       for (const side of [-1, 1]) {
-        const lx = side * hw;
-        const rx = lx * c - z * s + b.ox;
-        const rz = lx * s + z * c + b.oz;
-        positions.push(rx, y, rz);
-        heights.push(t);
+        const lx = side * r.hw;
+        const lz = r.z;
+        const rx = lx * c - lz * s + card.ox;
+        const rz = lx * s + lz * c + card.oz;
+        positions.push(rx, r.y, rz);
+        uvs.push(side < 0 ? 0 : 1, r.t);
+        heights.push(r.t);
       }
     }
-    const tipZ = b.lean;
-    positions.push(-tipZ * s + b.ox, 1.08 * b.hScale, tipZ * c + b.oz);
-    heights.push(1.0);
 
-    const o = vertOffset;
-    indices.push(o + 0, o + 1, o + 2, o + 1, o + 3, o + 2);
-    indices.push(o + 2, o + 3, o + 4, o + 3, o + 5, o + 4);
-    indices.push(o + 4, o + 5, o + 6);
-    vertOffset += 7;
+    const o = vOffset;
+    indices.push(o, o + 1, o + 2, o + 1, o + 3, o + 2, o + 2, o + 3, o + 4, o + 3, o + 5, o + 4);
+    vOffset += 6;
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setAttribute('aBladeT', new THREE.Float32BufferAttribute(heights, 1));
   geo.setIndex(indices);
   return geo;
 }
 
 /**
- * 100% GPU-Driven Toroidal Scrolling 3D Prairie Grass Field:
- * - ZERO CPU loops and ZERO GPU buffer uploads while moving across the 1.5km frontier!
- * - Each tuft wraps smoothly in a seamless toroidal grid around the camera/player on the GPU
- * - Bilinearly decodes the baked 16-bit terrain heightmap & grass biome mask right in the vertex shader
- * - Sweeping golden-hour wind wave gusts + real-time radial locomotive trampling
+ * 100% GPU-Driven Illustrated Wind Grass Field (Sable × Breath of the Wild):
+ * - Crossed alpha-cutout hand-inked 7-blade tuft cards (zero flat geometric triangles!)
+ * - 1:1 linear-matched golden-ochre & warm-sage roots blending seamlessly into the illustrated terrain
+ * - Rolling sunlit wind waves + subtle desert Indian-paintbrush & goldenrod wildflower tips
+ * - Real-time locomotive & cowboy trampling in 1 single draw call with 0.00ms CPU cost!
  */
 export function createWindGrassField(
   scene: THREE.Scene,
   sunDir: THREE.Vector3,
   quality: QualityPreset,
   heightMapTex: THREE.DataTexture,
+  textures: ProceduralTexturePack,
 ): WindGrassHandles {
   const count = quality.grassBladeCount;
   const radius = quality.grassRadius;
   const span = radius * 2;
 
-  const baseBlade = createGrassBladeGeometry();
+  const baseCard = createGrassTuftCardGeometry();
   const instGeo = new THREE.InstancedBufferGeometry();
-  instGeo.index = baseBlade.index;
-  instGeo.attributes.position = baseBlade.attributes.position;
-  instGeo.attributes.aBladeT = baseBlade.attributes.aBladeT;
+  instGeo.index = baseCard.index;
+  instGeo.attributes.position = baseCard.attributes.position;
+  instGeo.attributes.uv = baseCard.attributes.uv;
+  instGeo.attributes.aBladeT = baseCard.attributes.aBladeT;
   instGeo.instanceCount = count;
 
-  // Static per-instance attributes uploaded ONCE at creation (NEVER touched on CPU again!)
   const baseXZ = new Float32Array(count * 2);
   const params = new Float32Array(count * 3); // scaleH, yaw, colorVar
 
@@ -105,7 +101,6 @@ export function createWindGrassField(
     return s / 0xffffffff;
   };
 
-  // Jittered stratified grid inside [0, span)^2 for uniform lush coverage with zero clumping seams on toroidal wrap!
   const sideN = Math.ceil(Math.sqrt(count));
   const step = span / sideN;
   for (let i = 0; i < count; i++) {
@@ -113,17 +108,17 @@ export function createWindGrassField(
     const gz = Math.floor(i / sideN);
     baseXZ[i * 2] = (gx + rand()) * step;
     baseXZ[i * 2 + 1] = (gz + rand()) * step;
-    params[i * 3] = 0.68 + rand() * 0.88; // height scale
-    params[i * 3 + 1] = rand() * Math.PI * 2; // random yaw
-    params[i * 3 + 2] = rand(); // golden/olive hue variation
+    params[i * 3] = 0.72 + rand() * 0.72;
+    params[i * 3 + 1] = rand() * Math.PI * 2;
+    params[i * 3 + 2] = rand();
   }
 
   instGeo.setAttribute('aBaseXZ', new THREE.InstancedBufferAttribute(baseXZ, 2));
   instGeo.setAttribute('aParams', new THREE.InstancedBufferAttribute(params, 3));
 
   const fogColorLinear =
-    scene.fog instanceof THREE.FogExp2 ? scene.fog.color.clone() : new THREE.Color('#dfcfba');
-  const fogDensity = scene.fog instanceof THREE.FogExp2 ? scene.fog.density : 0.00062;
+    scene.fog instanceof THREE.FogExp2 ? scene.fog.color.clone() : new THREE.Color('#e8c39b');
+  const fogDensity = scene.fog instanceof THREE.FogExp2 ? scene.fog.density : 0.00105;
   const mapRes = (heightMapTex.image as { width: number }).width || 512;
 
   const uniforms = {
@@ -134,6 +129,7 @@ export function createWindGrassField(
     uSpan: { value: span },
     uHalfSpan: { value: radius },
     uHeightMap: { value: heightMapTex },
+    uTuftTex: { value: textures.grassTuftAlpha },
     uHeightRes: { value: mapRes },
     uWorldHalf: { value: WORLD_HALF_SIZE },
     uMinY: { value: HEIGHTMAP_MIN_Y },
@@ -161,6 +157,7 @@ export function createWindGrassField(
       uniform float uMinY;
       uniform float uRangeY;
 
+      varying vec2 vUv;
       varying float vT;
       varying float vShade;
       varying float vGust;
@@ -172,48 +169,38 @@ export function createWindGrassField(
         return uMinY + h16 * uRangeY;
       }
 
-      // Smooth organic drift clustering so grass grows in painterly BotW prairie waves (never uniform grid noise!)
       float clumpNoise(vec2 p) {
         float a = sin(p.x * 0.085 + sin(p.y * 0.055) * 1.4) * cos(p.y * 0.075 - cos(p.x * 0.048) * 1.2);
         float b = sin(p.x * 0.19 - p.y * 0.14) * 0.5;
-        return clamp((a * 0.65 + b * 0.35) * 0.5 + 0.55, 0.0, 1.0);
+        return clamp((a * 0.65 + b * 0.35) * 0.5 + 0.58, 0.0, 1.0);
       }
 
       void main() {
-        // Seamless toroidal wrap around uFocus in world space — ZERO CPU loops, ZERO stutter!
         vec2 rel = mod(aBaseXZ - (uFocus - uHalfSpan), uSpan) - uHalfSpan;
         vec2 worldXZ = uFocus + rel;
 
-        // Circular distance fade so grass dissolves invisibly into the golden meadow far away
         float distFocus = length(rel);
-        float edgeFade = 1.0 - smoothstep(uHalfSpan * 0.36, uHalfSpan * 0.94, distFocus);
+        float edgeFade = 1.0 - smoothstep(uHalfSpan * 0.38, uHalfSpan * 0.94, distFocus);
 
-        // World bounds check + manual 4-tap bilinear decode of 16-bit heightmap & biome mask
-        vec2 uv = (worldXZ + uWorldHalf) / (uWorldHalf * 2.0);
-        if (edgeFade <= 0.01 || uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998) {
+        vec2 uvH = (worldXZ + uWorldHalf) / (uWorldHalf * 2.0);
+        if (edgeFade <= 0.01 || uvH.x <= 0.002 || uvH.x >= 0.998 || uvH.y <= 0.002 || uvH.y >= 0.998) {
           gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           return;
         }
 
-        vec2 fTex = uv * (uHeightRes - 1.0);
+        vec2 fTex = uvH * (uHeightRes - 1.0);
         vec2 iTex = floor(fTex);
         vec2 frac = fTex - iTex;
         float invRes = 1.0 / uHeightRes;
-        vec2 uv00 = (iTex + 0.5) * invRes;
-        vec2 uv10 = (iTex + vec2(1.5, 0.5)) * invRes;
-        vec2 uv01 = (iTex + vec2(0.5, 1.5)) * invRes;
-        vec2 uv11 = (iTex + vec2(1.5, 1.5)) * invRes;
+        vec4 t00 = texture2D(uHeightMap, (iTex + 0.5) * invRes);
+        vec4 t10 = texture2D(uHeightMap, (iTex + vec2(1.5, 0.5)) * invRes);
+        vec4 t01 = texture2D(uHeightMap, (iTex + vec2(0.5, 1.5)) * invRes);
+        vec4 t11 = texture2D(uHeightMap, (iTex + vec2(1.5, 1.5)) * invRes);
 
-        vec4 t00 = texture2D(uHeightMap, uv00);
-        vec4 t10 = texture2D(uHeightMap, uv10);
-        vec4 t01 = texture2D(uHeightMap, uv01);
-        vec4 t11 = texture2D(uHeightMap, uv11);
-
-        // Smooth grass eligibility mask (0 on trails, river, fair oval, ranch dirt, steep cliffs) + natural drift clumping!
         float mask = mix(mix(t00.b, t10.b, frac.x), mix(t01.b, t11.b, frac.x), frac.y);
         float sageMix = mix(mix(t00.a, t10.a, frac.x), mix(t01.a, t11.a, frac.x), frac.y);
-        float clump = smoothstep(0.24, 0.82, clumpNoise(worldXZ));
-        float scaleH = aParams.x * (0.45 + clump * 0.92) * smoothstep(0.25, 0.92, mask) * edgeFade;
+        float clump = smoothstep(0.20, 0.78, clumpNoise(worldXZ));
+        float scaleH = aParams.x * (0.48 + clump * 0.88) * smoothstep(0.24, 0.90, mask) * edgeFade;
         if (scaleH <= 0.04 || clump < 0.08) {
           gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           return;
@@ -221,14 +208,13 @@ export function createWindGrassField(
 
         float h0 = mix(decodeHeight(t00), decodeHeight(t10), frac.x);
         float h1 = mix(decodeHeight(t01), decodeHeight(t11), frac.x);
-        float wy = mix(h0, h1, frac.y) - 0.05;
+        float wy = mix(h0, h1, frac.y) - 0.06;
 
-        // Rotate tuft around Y
         float c = cos(aParams.y);
         float s = sin(aParams.y);
         vec3 local = position;
         local.y *= scaleH;
-        local.x *= (0.92 + scaleH * 0.22);
+        local.xz *= (0.85 + scaleH * 0.25);
 
         vec3 rotated = vec3(
           local.x * c - local.z * s,
@@ -236,15 +222,13 @@ export function createWindGrassField(
           local.x * s + local.z * c
         );
 
-        // Rolling golden-hour prairie wind waves (BotW sweeping meadow swells!)
         float windPhase = worldXZ.x * 0.064 + worldXZ.y * 0.042 - uTime * 2.25;
         float gust = sin(windPhase) * 0.5 + 0.5;
-        float sway = (sin(windPhase * 1.45 + aParams.y) * 0.28 + gust * 0.42) * aBladeT * aBladeT;
-        rotated.x += sway * 0.92;
-        rotated.z += sway * 0.48;
-        rotated.y -= abs(sway) * 0.24;
+        float sway = (sin(windPhase * 1.45 + aParams.y) * 0.24 + gust * 0.38) * aBladeT * aBladeT;
+        rotated.x += sway * 0.85;
+        rotated.z += sway * 0.44;
+        rotated.y -= abs(sway) * 0.20;
 
-        // Real-time locomotive & cowboy grass flattening!
         vec2 toBlade = worldXZ - uTrampler.xz;
         float dTrample = length(toBlade);
         float trampleR = uTrampler.w;
@@ -259,6 +243,7 @@ export function createWindGrassField(
         vec3 worldPos = vec3(worldXZ.x, wy, worldXZ.y) + rotated;
         vec4 mvPos = modelViewMatrix * vec4(worldPos, 1.0);
         vFogDepth = -mvPos.z;
+        vUv = uv;
         vT = aBladeT;
         vShade = aParams.z;
         vGust = gust;
@@ -268,9 +253,11 @@ export function createWindGrassField(
       }
     `,
     fragmentShader: `
+      uniform sampler2D uTuftTex;
       uniform vec3 uFogColor;
       uniform float uFogDensity;
 
+      varying vec2 vUv;
       varying float vT;
       varying float vShade;
       varying float vGust;
@@ -278,23 +265,36 @@ export function createWindGrassField(
       varying float vFogDepth;
 
       void main() {
-        // Exact 1:1 linear-space BotW root-color match to PBR sunlit golden-ochre & warm-sage terrain!
+        vec4 tuft = texture2D(uTuftTex, vUv);
+        if (tuft.a < 0.36) discard;
+
+        // Seamless 1:1 linear match to illustrated golden-ochre & warm-sage valley terrain!
         vec3 ochreRoot = vec3(0.24, 0.145, 0.036);
         vec3 sageRoot  = vec3(0.145, 0.165, 0.038);
         vec3 rootCol = mix(ochreRoot, sageRoot, vSage * 0.62);
 
-        vec3 ochreMid = mix(vec3(0.34, 0.215, 0.052), vec3(0.40, 0.255, 0.064), vShade);
-        vec3 sageMid  = mix(vec3(0.21, 0.245, 0.056), vec3(0.28, 0.275, 0.068), vShade);
+        vec3 ochreMid = mix(vec3(0.35, 0.22, 0.052), vec3(0.42, 0.26, 0.065), vShade);
+        vec3 sageMid  = mix(vec3(0.21, 0.245, 0.056), vec3(0.29, 0.28, 0.068), vShade);
         vec3 midCol = mix(ochreMid, sageMid, vSage * 0.56);
 
-        vec3 ochreTip = mix(vec3(0.49, 0.33, 0.088), vec3(0.58, 0.40, 0.112), vShade);
-        vec3 sageTip  = mix(vec3(0.34, 0.36, 0.092), vec3(0.45, 0.39, 0.105), vShade);
+        vec3 ochreTip = mix(vec3(0.49, 0.34, 0.088), vec3(0.58, 0.40, 0.112), vShade);
+        vec3 sageTip  = mix(vec3(0.34, 0.36, 0.092), vec3(0.44, 0.39, 0.105), vShade);
         vec3 tipCol = mix(ochreTip, sageTip, vSage * 0.48);
+
+        // Occasional subtle desert coral-red Indian-paintbrush wildflower tips (~7% of tufts!)
+        if (vShade > 0.93 && vT > 0.72) {
+          tipCol = mix(tipCol, vec3(0.74, 0.22, 0.12), smoothstep(0.72, 0.92, vT));
+        }
 
         vec3 col = mix(rootCol, midCol, smoothstep(0.0, 0.50, vT));
         col = mix(col, tipCol, smoothstep(0.45, 1.0, vT));
-        // Gentle golden-hour wind wave sheen rippling across sunlit blade tips!
-        col += vec3(0.08, 0.055, 0.015) * vGust * vT * vT;
+
+        // Soft painterly tuft tone (lush golden BotW prairie waves — never dark bristly specks!)
+        col *= (0.76 + tuft.rgb * 0.36);
+
+        // Stepped graphic-novel sunlit wind wave highlight rippling across meadow tips!
+        float celGust = smoothstep(0.48, 0.72, vGust);
+        col += vec3(0.08, 0.055, 0.015) * celGust * vT * vT;
 
         float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
         col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
@@ -313,7 +313,6 @@ export function createWindGrassField(
   return {
     mesh,
     update(time, focusX, focusZ, tramplerX, tramplerZ, tramplerRadius) {
-      // ONLY 3 uniform writes per frame — 0.00ms CPU, zero buffer uploads, zero driving stutter!
       uniforms.uTime.value = time;
       uniforms.uFocus.value.set(focusX, focusZ);
       uniforms.uTrampler.value.set(tramplerX, 0, tramplerZ, tramplerRadius);
@@ -321,7 +320,7 @@ export function createWindGrassField(
     dispose(sc: THREE.Scene) {
       sc.remove(mesh);
       instGeo.dispose();
-      baseBlade.dispose();
+      baseCard.dispose();
       mat.dispose();
     },
   };

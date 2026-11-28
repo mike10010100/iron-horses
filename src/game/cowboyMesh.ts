@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { MaterialBatcher } from './meshBatch';
 import { getStudioModelClone } from './modelRegistry';
+import type { ProceduralTexturePack } from './textures';
 
 export interface CowboyVisual {
   root: THREE.Group;
@@ -11,6 +12,7 @@ export interface CowboyVisual {
   spinLoop: THREE.Mesh;
   labelSprite: THREE.Sprite;
   ropeLine: THREE.Mesh;
+  setMountedPose(mounted: boolean, mountSpeed?: number, driftAngle?: number): void;
   update(
     dt: number,
     speed: number,
@@ -121,21 +123,23 @@ export function createCowboyVisual(
     labelColor?: string;
     hatColor?: string;
     shirtColor?: string;
+    textures?: ProceduralTexturePack;
   } = {},
 ): CowboyVisual {
   const root = new THREE.Group();
   const hatColor = options.hatColor ?? '#5c361e';
   const shirtColor = options.shirtColor ?? '#963426';
-  const ropeMat = new THREE.MeshStandardMaterial({ color: '#e0c082', roughness: 0.85 });
+  const toonGrad = options.textures?.toonGradient ?? null;
+  const ropeMat = new THREE.MeshToonMaterial({ color: '#e6c886', gradientMap: toonGrad });
 
   let upperBody: THREE.Object3D;
   let leftLeg: THREE.Object3D;
   let rightLeg: THREE.Object3D;
   let rightArm: THREE.Object3D;
   let upperBaseY = 0.86;
+  let legBaseY = 0.84;
 
-  // Prefer the sculpted Blender 5.0 `cowboy.glb` studio character (real jawline, handlebar mustache,
-  // Subsurf+Solidify Stetson, flowing duster tail, draped bandana, holster, coiled lasso & spurred boots!)
+  // Prefer the sculpted Blender 5.0 `cowboy.glb` studio character converted to crisp graphic-novel cel shading!
   const studioClone = getStudioModelClone('cowboy');
   const studioUpper = studioClone?.getObjectByName('UpperBody') ?? null;
   const studioLeftLeg = studioClone?.getObjectByName('LeftLeg') ?? null;
@@ -143,42 +147,27 @@ export function createCowboyVisual(
   const studioRightArm = studioClone?.getObjectByName('RightArm') ?? null;
 
   if (studioClone && studioUpper && studioLeftLeg && studioRightLeg && studioRightArm) {
-    // Per-wrangler cloned Hat & Shirt materials so Posse & remote players get distinct Western colors
-    const hatMatCache = new Map<THREE.Material, THREE.Material>();
-    const shirtMatCache = new Map<THREE.Material, THREE.Material>();
-    const tintSlot = (mat: THREE.Material, hasVertexCol: boolean): THREE.Material => {
-      if (mat.name === 'Mat_Hat') {
-        let cloned = hatMatCache.get(mat);
-        if (!cloned) {
-          cloned = mat.clone();
-          if ('color' in cloned && cloned.color instanceof THREE.Color) {
-            cloned.color.set(hatColor);
-          }
-          if (hasVertexCol && 'vertexColors' in cloned) {
-            (cloned as THREE.MeshStandardMaterial).vertexColors = true;
-          }
-          hatMatCache.set(mat, cloned);
-        }
-        return cloned;
+    const toonCache = new Map<string, THREE.MeshToonMaterial>();
+    const toToonSlot = (mat: THREE.Material, hasVertexCol: boolean): THREE.Material => {
+      const key = `${mat.name}-${hasVertexCol ? 'vc' : 'novc'}`;
+      let cached = toonCache.get(key);
+      if (!cached) {
+        const baseCol =
+          mat.name === 'Mat_Hat'
+            ? new THREE.Color(hatColor)
+            : mat.name === 'Mat_Shirt'
+              ? new THREE.Color(shirtColor)
+              : 'color' in mat && mat.color instanceof THREE.Color
+                ? mat.color.clone()
+                : new THREE.Color('#c8a888');
+        cached = new THREE.MeshToonMaterial({
+          color: baseCol,
+          gradientMap: toonGrad,
+          vertexColors: hasVertexCol,
+        });
+        toonCache.set(key, cached);
       }
-      if (mat.name === 'Mat_Shirt') {
-        let cloned = shirtMatCache.get(mat);
-        if (!cloned) {
-          cloned = mat.clone();
-          if ('color' in cloned && cloned.color instanceof THREE.Color) {
-            cloned.color.set(shirtColor);
-          }
-          if (hasVertexCol && 'vertexColors' in cloned) {
-            (cloned as THREE.MeshStandardMaterial).vertexColors = true;
-          }
-          shirtMatCache.set(mat, cloned);
-        }
-        return cloned;
-      }
-      if (hasVertexCol && 'vertexColors' in mat) {
-        (mat as THREE.MeshStandardMaterial).vertexColors = true;
-      }
-      return mat;
+      return cached;
     };
 
     studioClone.traverse((obj) => {
@@ -188,9 +177,9 @@ export function createCowboyVisual(
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         if (Array.isArray(mesh.material)) {
-          mesh.material = mesh.material.map((m) => tintSlot(m, hasVC));
+          mesh.material = mesh.material.map((m) => toToonSlot(m, hasVC));
         } else if (mesh.material) {
-          mesh.material = tintSlot(mesh.material, hasVC);
+          mesh.material = toToonSlot(mesh.material, hasVC);
         }
       }
     });
@@ -201,6 +190,7 @@ export function createCowboyVisual(
     rightLeg = studioRightLeg;
     rightArm = studioRightArm;
     upperBaseY = upperBody.position.y;
+    legBaseY = leftLeg.position.y;
   } else {
     // Procedural fallback when `.glb` is not loaded (e.g. offline/unit tests)
     const fallbackUpper = new THREE.Group();
@@ -341,22 +331,23 @@ export function createCowboyVisual(
   spinLoop.visible = false;
   upperBody.add(spinLoop);
 
-  // Clean compact floating yellow label ("YOU")
-  const labelTex = makeLabelTexture(options.label ?? 'YOU', options.labelColor ?? '#ffd63b');
+  // Floating name label ONLY for remote players & posse wranglers (hide when label is empty — zero "YOU" tag!)
+  const initialLabel = options.label ?? '';
+  const labelTex = makeLabelTexture(initialLabel || ' ', options.labelColor ?? '#ffd63b');
   const labelMat = new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthTest: false });
   const labelSprite = new THREE.Sprite(labelMat);
   labelSprite.position.set(0, 2.88, 0);
   labelSprite.scale.set(2.0, 0.56, 1);
   labelSprite.renderOrder = 20;
+  labelSprite.visible = initialLabel.trim().length > 0;
   root.add(labelSprite);
 
   // Thick 3D Tubular Catenary Hemp Rope (always crisply visible against sky, grass & water!)
   const ropeSegs = 16;
   const ropeGeo = createThickRopeGeometry(ropeSegs);
-  const ropeLineMat = new THREE.MeshStandardMaterial({
+  const ropeLineMat = new THREE.MeshToonMaterial({
     color: '#e6c687',
-    roughness: 0.78,
-    metalness: 0.05,
+    gradientMap: toonGrad,
     side: THREE.DoubleSide,
   });
   const ropeLine = new THREE.Mesh(ropeGeo, ropeLineMat);
@@ -371,6 +362,10 @@ export function createCowboyVisual(
   const ropeRadius = 0.055;
 
   let walkPhase = 0;
+  let rideMounted = false;
+  let rideSpeed = 0;
+  let rideDrift = 0;
+  let rideBobPhase = 0;
 
   return {
     root,
@@ -380,22 +375,49 @@ export function createCowboyVisual(
     spinLoop,
     labelSprite,
     ropeLine,
+    setMountedPose(mounted: boolean, mountSpeed = 0, driftAngle = 0) {
+      rideMounted = mounted;
+      rideSpeed = Math.abs(mountSpeed);
+      rideDrift = driftAngle;
+    },
     update(dt, speed, spinningLasso, ropeStartWorld, ropeEndWorld, tension) {
-      if (speed > 0.4) {
-        walkPhase += dt * Math.min(18, speed * 1.45);
-        const swing = Math.sin(walkPhase) * 0.62;
-        leftLeg.rotation.x = swing;
-        rightLeg.rotation.x = -swing;
-        upperBody.position.y = upperBaseY + Math.abs(Math.sin(walkPhase)) * 0.04;
-      } else {
-        leftLeg.rotation.x *= 0.85;
-        rightLeg.rotation.x *= 0.85;
-        upperBody.position.y = upperBaseY;
-      }
+      if (rideMounted) {
+        // Authentic seated Western saddle posture: straddling the boiler saddle, leaning forward & banking into drifts!
+        rideBobPhase += dt * (4.5 + rideSpeed * 0.62);
+        const chugBounce =
+          rideSpeed > 0.6 ? Math.sin(rideBobPhase) * 0.032 : Math.sin(rideBobPhase * 0.5) * 0.01;
+        leftLeg.position.y = legBaseY - 0.24;
+        rightLeg.position.y = legBaseY - 0.24;
+        leftLeg.rotation.set(-0.76, 0, -0.34);
+        rightLeg.rotation.set(-0.76, 0, 0.34);
+        upperBody.position.y = upperBaseY - 0.26 + chugBounce;
 
-      // Expressive cowboy rodeo brace lean-back when pulling on a roped locomotive!
-      const targetLean = ropeEndWorld ? -(0.18 + tension * 0.34) : speed > 12 ? 0.14 : 0;
-      upperBody.rotation.x += (targetLean - upperBody.rotation.x) * Math.min(1, dt * 10);
+        const targetPitch = ropeEndWorld ? -(0.16 + tension * 0.28) : 0.16 + Math.min(0.2, rideSpeed * 0.008);
+        const targetRoll = -rideDrift * 0.42;
+        upperBody.rotation.x += (targetPitch - upperBody.rotation.x) * Math.min(1, dt * 10);
+        upperBody.rotation.z += (targetRoll - upperBody.rotation.z) * Math.min(1, dt * 10);
+      } else {
+        leftLeg.position.y = legBaseY;
+        rightLeg.position.y = legBaseY;
+        leftLeg.rotation.z = 0;
+        rightLeg.rotation.z = 0;
+        upperBody.rotation.z *= Math.max(0, 1 - 10 * dt);
+
+        if (speed > 0.4) {
+          walkPhase += dt * Math.min(18, speed * 1.45);
+          const swing = Math.sin(walkPhase) * 0.62;
+          leftLeg.rotation.x = swing;
+          rightLeg.rotation.x = -swing;
+          upperBody.position.y = upperBaseY + Math.abs(Math.sin(walkPhase)) * 0.04;
+        } else {
+          leftLeg.rotation.x *= 0.85;
+          rightLeg.rotation.x *= 0.85;
+          upperBody.position.y = upperBaseY;
+        }
+
+        const targetLean = ropeEndWorld ? -(0.18 + tension * 0.34) : speed > 12 ? 0.14 : 0;
+        upperBody.rotation.x += (targetLean - upperBody.rotation.x) * Math.min(1, dt * 10);
+      }
 
       if (spinningLasso) {
         spinLoop.visible = true;
@@ -403,7 +425,7 @@ export function createCowboyVisual(
         rightArm.rotation.x = -Math.PI * 0.86;
       } else {
         spinLoop.visible = false;
-        rightArm.rotation.x = ropeEndWorld ? -Math.PI * 0.45 : 0;
+        rightArm.rotation.x = ropeEndWorld ? -Math.PI * 0.45 : rideMounted ? -0.35 : 0;
       }
 
       if (ropeStartWorld && ropeEndWorld) {

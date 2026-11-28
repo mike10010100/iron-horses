@@ -39,10 +39,20 @@ describe('frontier terrain heightmap and biomes', () => {
     expect(maxSlope).toBeGreaterThan(32);
   });
 
-  it('flattens the Ranch Corral, County Fairgrounds oval, and carves dusty trails between landmarks', () => {
+  it('flattens the Ranch Corral, Barn footprint, County Fairgrounds oval, and carves dusty trails', () => {
     const ranchSlope = getTerrainSlopeDeg(LANDMARKS.ranchCorral.x, LANDMARKS.ranchCorral.z);
-    expect(ranchSlope).toBeLessThan(6);
+    expect(ranchSlope).toBeLessThan(3);
     expect(getBiomeAt(LANDMARKS.ranchCorral.x, LANDMARKS.ranchCorral.z)).toBe('ranch');
+
+    // Every corner of the Ranch Barn (-52 ± 7, 138 ± 9) MUST sit on level dry earth — NEVER hanging over a riverbank!
+    const barnX = LANDMARKS.ranchCorral.x - 30;
+    const barnZ = LANDMARKS.ranchCorral.z + 4;
+    for (const dx of [-7, 7]) {
+      for (const dz of [-9, 9]) {
+        expect(getTerrainHeight(barnX + dx, barnZ + dz)).toBeGreaterThan(2.5);
+        expect(getTerrainSlopeDeg(barnX + dx, barnZ + dz)).toBeLessThan(3);
+      }
+    }
 
     // Verify worn frontier road runs through Spawn & River Ford approach
     expect(getTrailFactor(LANDMARKS.spawn.x, LANDMARKS.spawn.z)).toBeGreaterThan(0.8);

@@ -42,7 +42,8 @@ const MAX_SOLID = 460;
 const MAX_PUFFS = 820;
 
 /**
- * Generates a rich multi-lobe cumulus puff alpha + thickness texture for sun-lit volumetric smoke.
+ * Generates a crisp hand-inked Wind Waker / Sable / Ghibli graphic-novel cumulus puff silhouette!
+ * Replaces blurry white cotton-ball circles with bold, overlapping illustrated cloud puffs with warm sepia contour.
  */
 function createCumulusPuffTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -51,23 +52,27 @@ function createCumulusPuffTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
   ctx.clearRect(0, 0, 128, 128);
 
-  const lobes: [number, number, number, number][] = [
-    [64, 66, 46, 0.85],
-    [40, 56, 36, 0.68],
-    [88, 54, 34, 0.66],
-    [48, 82, 30, 0.54],
-    [82, 80, 32, 0.52],
-    [62, 38, 32, 0.62],
-    [32, 74, 24, 0.42],
-    [96, 68, 22, 0.4],
+  const puffs: [number, number, number][] = [
+    [64, 68, 34],
+    [40, 62, 26],
+    [88, 60, 26],
+    [52, 44, 24],
+    [76, 44, 22],
+    [46, 82, 20],
+    [80, 82, 20],
   ];
-  for (const [cx, cy, r, a] of lobes) {
-    const grad = ctx.createRadialGradient(cx, cy, r * 0.12, cx, cy, r);
-    grad.addColorStop(0, `rgba(255, 255, 255, ${a})`);
-    grad.addColorStop(0.5, `rgba(255, 255, 255, ${a * 0.62})`);
-    grad.addColorStop(0.82, `rgba(255, 255, 255, ${a * 0.18})`);
-    grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-    ctx.fillStyle = grad;
+
+  // Subtle warm sepia-ink outer silhouette contour (crisp graphic-novel billow!)
+  ctx.fillStyle = 'rgba(54, 34, 26, 0.85)';
+  for (const [cx, cy, r] of puffs) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + 3.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Crisp creamy-white inner cloud mass
+  ctx.fillStyle = 'rgba(255, 255, 255, 1.0)';
+  for (const [cx, cy, r] of puffs) {
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fill();
@@ -225,16 +230,18 @@ export class ParticleSystem {
           float alpha = tex.a * vAlpha;
           if (alpha < 0.025) discard;
 
-          // Simulated 3D cumulus puff self-shadowing (warm golden sunlit crown + cool slate belly!)
+          // Crisp 2-step Wind Waker / Ghibli graphic-novel cel-shaded cumulus puff!
           vec2 sp = (gl_PointCoord - 0.5) * 2.0;
           float zNorm = sqrt(max(0.0001, 1.0 - dot(sp, sp)));
           vec3 N = normalize(vec3(sp.x, -sp.y, zNorm));
           vec3 sunL = normalize(vec3(0.45, 0.78, 0.42));
           float ndl = dot(N, sunL) * 0.5 + 0.5;
+          float celBand = smoothstep(0.42, 0.52, ndl);
 
-          vec3 shadowTint = vec3(0.56, 0.57, 0.72); // Painterly cool lavender-slate puff shadow belly!
-          vec3 litTint = vec3(1.02, 0.95, 0.85);    // Warm sunlit cream-gold crown!
-          vec3 shaded = clamp(vColor * mix(shadowTint, litTint, smoothstep(0.22, 0.82, ndl)), vec3(0.0), vec3(2.0));
+          vec3 shadowTint = vec3(0.68, 0.65, 0.76); // Warm-cool lavender-umber shadow crescent
+          vec3 litTint = vec3(1.02, 0.96, 0.87);    // Sunlit cream-apricot cloud billow
+          // Preserve subtle dark sepia rim baked into texture edges (tex.rgb)
+          vec3 shaded = clamp(vColor * tex.rgb * mix(shadowTint, litTint, celBand), vec3(0.0), vec3(2.0));
 
           gl_FragColor = vec4(shaded, alpha);
           #include <tonemapping_fragment>
@@ -248,6 +255,10 @@ export class ParticleSystem {
     this.puffPoints = new THREE.Points(this.puffGeo, puffMat);
     this.puffPoints.frustumCulled = false;
     scene.add(this.puffPoints);
+  }
+
+  getOutlineExcludedObjects(): THREE.Object3D[] {
+    return [this.puffPoints, this.solidMesh];
   }
 
   emit(
@@ -276,25 +287,24 @@ export class ParticleSystem {
       p.rotSpeed = (Math.random() - 0.5) * 0.85;
 
       if (kind === 'steam') {
-        p.maxAge = 2.6 + Math.random() * 1.2;
-        p.startSize = 2.4 * scale;
-        p.endSize = 10.4 * scale;
-        const shade = 0.94 + Math.random() * 0.06;
+        p.maxAge = 2.1 + Math.random() * 0.9;
+        p.startSize = 3.1 * scale;
+        p.endSize = 11.2 * scale;
+        const shade = 0.95 + Math.random() * 0.05;
         p.baseR = shade;
         p.baseG = shade;
-        p.baseB = Math.min(1, shade + 0.02);
+        p.baseB = Math.min(1, shade + 0.01);
       } else if (kind === 'surge') {
-        p.maxAge = 1.5 + Math.random() * 0.6;
-        p.startSize = 2.9 * scale;
-        p.endSize = 9.0 * scale;
+        p.maxAge = 1.45 + Math.random() * 0.55;
+        p.startSize = 3.4 * scale;
+        p.endSize = 9.8 * scale;
         p.baseR = 1.05;
-        p.baseG = 0.58;
-        p.baseB = 0.3;
+        p.baseG = 0.62;
+        p.baseB = 0.32;
       } else {
         p.maxAge = 1.15 + Math.random() * 0.5;
-        p.startSize = 2.3 * scale;
-        p.endSize = 7.8 * scale;
-        // Warm terracotta-ochre trail dust matching Redrock Valley earth!
+        p.startSize = 2.6 * scale;
+        p.endSize = 8.4 * scale;
         p.baseR = 0.86;
         p.baseG = 0.62;
         p.baseB = 0.42;
@@ -353,10 +363,12 @@ export class ParticleSystem {
 
       const t = p.age / p.maxAge;
       if (p.kind === 'steam' || p.kind === 'surge') {
-        p.vx += 1.05 * dt;
-        p.vy += 1.25 * dt;
-        p.vx *= 1 - 0.52 * dt;
-        p.vz *= 1 - 0.52 * dt;
+        // Billow smoothly downwind in a continuous overlapping curl instead of rocketing up as separate dots!
+        p.vx += 2.25 * dt;
+        p.vz -= 0.75 * dt;
+        p.vy *= 1 - 0.55 * dt;
+        p.vx *= 1 - 0.35 * dt;
+        p.vz *= 1 - 0.35 * dt;
       } else {
         p.vy += 0.35 * dt;
         p.vx *= 1 - 1.3 * dt;
@@ -368,10 +380,10 @@ export class ParticleSystem {
       p.z += p.vz * dt;
       p.rot += p.rotSpeed * dt;
 
-      const size = p.startSize + (p.endSize - p.startSize) * t ** 0.72;
-      const fadeIn = Math.min(1, t * 5.5);
-      const fadeOut = 1 - t ** 1.35;
-      const maxOp = p.kind === 'dust' ? 0.48 : p.kind === 'surge' ? 0.84 : 0.74;
+      const size = p.startSize + (p.endSize - p.startSize) * t ** 0.68;
+      const fadeIn = Math.min(1, t * 7.0);
+      const fadeOut = 1 - t ** 1.45;
+      const maxOp = p.kind === 'dust' ? 0.56 : p.kind === 'surge' ? 0.92 : 0.86;
 
       this.puffPositions[i * 3] = p.x;
       this.puffPositions[i * 3 + 1] = p.y;

@@ -406,33 +406,36 @@ export class IronHorsesEngine {
     this.scene.fog = new THREE.FogExp2('#e8c39b', 0.00105);
 
     this.camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.5, 2200);
+    // Enable Layer 0 (solid inked world) + Layer 1 (volumetric headlamp cones & soft contact shadows!)
+    this.camera.layers.enableAll();
 
     this.textures = createProceduralTextures();
     this.env = buildFrontierEnvironment(this.scene, this.renderer, this.textures, this.quality);
     this.textures.envMap = this.env.envMap;
     this.sunOffset.copy(this.env.sunDirection).multiplyScalar(175);
 
-    // Painterly Firewatch × BotW lighting: luminous cool cobalt sky shadow fill + warm golden sun key!
-    const hemi = new THREE.HemisphereLight('#78aee8', '#8a5844', 1.18);
+    // Graphic-Novel Sable × Moebius lighting: luminous cool cobalt sky shadow fill + warm golden sun key!
+    const hemi = new THREE.HemisphereLight('#7db6f0', '#966248', 1.15);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight('#ffdfa8', 2.85);
+    const sun = new THREE.DirectionalLight('#ffe4b5', 2.45);
     sun.position.copy(this.sunOffset);
     sun.castShadow = true;
     sun.shadow.mapSize.set(this.quality.shadowMapSize, this.quality.shadowMapSize);
     sun.shadow.camera.near = 15;
-    sun.shadow.camera.far = 460;
-    const d = 135;
+    sun.shadow.camera.far = 360;
+    // Tight 148m × 148m shadow frustum centered on player -> 3.4x crisper illustrated shadows!
+    const d = 74;
     sun.shadow.camera.left = -d;
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
     sun.shadow.camera.bottom = -d;
-    sun.shadow.bias = -0.00042;
+    sun.shadow.bias = -0.0005;
     this.scene.add(sun);
     this.scene.add(sun.target);
     this.sunLight = sun;
 
-    const terrain = createTerrainMesh(this.quality.terrainSegments);
+    const terrain = createTerrainMesh(this.quality.terrainSegments, this.textures);
     this.scene.add(terrain);
     this.heightMapTex = createTerrainHeightTexture(512);
     this.grassField = createWindGrassField(
@@ -440,6 +443,7 @@ export class IronHorsesEngine {
       this.env.sunDirection,
       this.quality,
       this.heightMapTex,
+      this.textures,
     );
     this.wheelTracks = new WheelTrackTrail(this.scene);
     this.env.setMirrorHiddenObjects([this.grassField.mesh, this.wheelTracks.mesh]);
@@ -478,13 +482,24 @@ export class IronHorsesEngine {
     this.lassoAimRing.visible = false;
     this.scene.add(this.lassoAimRing);
 
+    // Exclude grass cards, sky, clouds, water, particles & HUD aim rings from solid Normal+Depth ink outlines!
+    this.post.setOutlineExcluded([
+      ...this.env.outlineExcludedObjects,
+      this.grassField.mesh,
+      this.wheelTracks.mesh,
+      ...this.particles.getOutlineExcludedObjects(),
+      this.lassoTargetRing,
+      this.lassoAimRing,
+    ]);
+
     this.loadProgress();
 
+    // No cheesy floating "YOU" nameplate over your own head!
     this.playerCowboy = createCowboyVisual(this.scene, {
-      label: 'YOU',
-      labelColor: '#f5d27a',
+      label: '',
       hatColor: '#693c21',
       shirtColor: '#a63326',
+      textures: this.textures,
     });
     this.playerY = getTerrainHeight(this.playerX, this.playerZ);
     this.prevGroundY = this.playerY;
@@ -956,8 +971,17 @@ export class IronHorsesEngine {
       this.env.sunDirection,
       this.quality,
       this.heightMapTex,
+      this.textures,
     );
     this.env.setMirrorHiddenObjects([this.grassField.mesh, this.wheelTracks.mesh]);
+    this.post.setOutlineExcluded([
+      ...this.env.outlineExcludedObjects,
+      this.grassField.mesh,
+      this.wheelTracks.mesh,
+      ...this.particles.getOutlineExcludedObjects(),
+      this.lassoTargetRing,
+      this.lassoAimRing,
+    ]);
     this.showToast(
       `Graphics: ${tier.toUpperCase()} · ${this.quality.grassBladeCount.toLocaleString()} grass blades · ${this.quality.enableBloom ? 'HDR Bloom ON' : 'Fast Mode'}`,
     );
@@ -2112,6 +2136,7 @@ export class IronHorsesEngine {
     this.playerY = Math.max(WATER_LEVEL - 0.35, getTerrainHeight(this.playerX, this.playerZ));
     this.playerCowboy.root.position.set(this.playerX, this.playerY, this.playerZ);
     this.playerCowboy.root.rotation.y = this.playerYaw;
+    this.playerCowboy.setMountedPose(false, 0, 0);
     this.playerCowboy.update(dt, this.playerSpeed, this.lassoWinding, ropeStart, ropeEnd, this.lassoTension);
   }
 
@@ -2603,6 +2628,7 @@ export class IronHorsesEngine {
       this.playerCowboy.root.rotation.y = this.mountYaw + this.driftAngle * 0.42;
     }
 
+    this.playerCowboy.setMountedPose(true, this.mountSpeed, this.driftAngle);
     this.playerCowboy.update(dt, 0, this.lassoWinding, ropeStart, ropeEnd, this.lassoTension);
 
     this.audio.updateChug(dt, this.mountSpeed, genome.scale);
@@ -2610,19 +2636,20 @@ export class IronHorsesEngine {
       this.wheelTracks.stamp(this.mountX, this.mountZ, this.mountYaw + this.driftAngle * 0.4, genome.scale);
     }
 
-    this.mountSteamTimer += dt * (3.2 + Math.abs(this.mountSpeed) * 0.44 + (inSweetSpot ? 2.2 : 0));
+    // Lush continuous overlapping graphic-novel cumulus steam curl (never spaced-out cotton balls!)
+    this.mountSteamTimer += dt * (7.2 + Math.abs(this.mountSpeed) * 0.65 + (inSweetSpot ? 3.2 : 0));
     if (this.mountSteamTimer >= 1) {
       this.mountSteamTimer -= 1;
       const tip = this.mountVisual.getWorldSmokestackTip(this.tmpVecB);
       this.particles.emit(
-        inSweetSpot && Math.random() < 0.18 ? 'surge' : 'steam',
-        tip.x,
+        inSweetSpot && Math.random() < 0.16 ? 'surge' : 'steam',
+        tip.x + (Math.random() - 0.5) * 0.25,
         tip.y,
-        tip.z,
-        -fwdX * Math.abs(this.mountSpeed) * 0.14 + (Math.random() - 0.5) * 0.6,
-        2.7 + Math.abs(this.mountSpeed) * 0.08,
-        -fwdZ * Math.abs(this.mountSpeed) * 0.14 + (Math.random() - 0.5) * 0.6,
-        genome.scale * (this.mountBoostTimer > 0 ? 1.45 : inSweetSpot ? 1.2 : 1.0),
+        tip.z + (Math.random() - 0.5) * 0.25,
+        -fwdX * Math.abs(this.mountSpeed) * 0.16 + (Math.random() - 0.5) * 0.85,
+        2.1 + Math.abs(this.mountSpeed) * 0.05 + Math.random() * 0.45,
+        -fwdZ * Math.abs(this.mountSpeed) * 0.16 + (Math.random() - 0.5) * 0.85,
+        genome.scale * (this.mountBoostTimer > 0 ? 1.45 : inSweetSpot ? 1.25 : 1.08),
       );
       if (inSweetSpot && Math.random() < 0.4) {
         this.particles.emit(
@@ -2900,19 +2927,19 @@ export class IronHorsesEngine {
 
   private emitTrainSteam(t: WildTrainEntity, dt: number): void {
     const isSurging = this.lassoTargetId === t.id && t.rodeoPhase === 'surging';
-    t.steamTimer += dt * (t.isGiant ? 7.5 : isSurging ? 11.0 : t.aiState === 'roped' ? 8.5 : 5.2);
+    t.steamTimer += dt * (t.isGiant ? 9.5 : isSurging ? 13.0 : t.aiState === 'roped' ? 10.0 : 7.2);
     if (t.steamTimer >= 1) {
       t.steamTimer -= 1;
       const tip = t.visual.getWorldSmokestackTip(this.tmpVecA);
       this.particles.emit(
         isSurging ? 'surge' : 'steam',
-        tip.x,
+        tip.x + (Math.random() - 0.5) * 0.25,
         tip.y,
-        tip.z,
-        -Math.sin(t.yaw) * t.speed * 0.22 + (Math.random() - 0.5) * 0.8,
-        (t.isGiant ? 4.8 : isSurging ? 3.8 : 2.6) + Math.random() * 0.9,
-        -Math.cos(t.yaw) * t.speed * 0.22 + (Math.random() - 0.5) * 0.8,
-        t.genome.scale * (isSurging ? 1.5 : t.aiState === 'roped' ? 1.3 : 1.05),
+        tip.z + (Math.random() - 0.5) * 0.25,
+        -Math.sin(t.yaw) * t.speed * 0.18 + (Math.random() - 0.5) * 0.9,
+        (t.isGiant ? 3.4 : isSurging ? 3.1 : 2.0) + Math.random() * 0.6,
+        -Math.cos(t.yaw) * t.speed * 0.18 + (Math.random() - 0.5) * 0.9,
+        t.genome.scale * (isSurging ? 1.5 : t.aiState === 'roped' ? 1.32 : 1.1),
       );
     }
     if (isInWater(t.x, t.z) && t.speed > 3 && Math.random() < 0.25) {
@@ -3470,7 +3497,11 @@ export class IronHorsesEngine {
             getStudioModelClone('mesa_boulder') &&
             getStudioModelClone('desert_bush') &&
             getStudioModelClone('wood_crate') &&
-            getStudioModelClone('signpost'),
+            getStudioModelClone('signpost') &&
+            getStudioModelClone('juniper_tree') &&
+            getStudioModelClone('hay_bale') &&
+            getStudioModelClone('water_trough') &&
+            getStudioModelClone('cliff_outcrop'),
         ),
       setCameraZoom: (zoom: number) => {
         this.cameraZoom = Math.max(0.28, Math.min(2.1, zoom));

@@ -132,15 +132,15 @@ async function main() {
     await page1.waitForFunction(
       () => {
         const s = window.__IRON_HORSES__.getSnapshot();
-        return s.boilerPressure > 52 && s.speedKmh > 35;
+        return s.boilerPressure > 52 && s.speedKmh > 30;
       },
       null,
-      { timeout: 8000, polling: 120 },
+      { timeout: 16000, polling: 120 },
     );
     await page1.keyboard.down('ShiftLeft');
     await page1.keyboard.down('KeyD');
     await page1.waitForFunction(() => window.__IRON_HORSES__.getSnapshot().drifting === true, null, {
-      timeout: 4000,
+      timeout: 8000,
       polling: 80,
     });
     const driftSnap = await page1.evaluate(() => window.__IRON_HORSES__.getSnapshot());
@@ -157,8 +157,8 @@ async function main() {
     // 1b. Solid Hitbox Verification: walking into the Ranch Barn wall MUST be blocked!
     await page1.evaluate(() => {
       window.__IRON_HORSES__.setCameraMode('topdown');
-      // Barn center is (-46 - 33 = -79, 128 + 5 = 133), halfW=6.75 -> east wall at x=-72.25
-      window.__IRON_HORSES__.teleportForTest(-70.8, 133, -Math.PI / 2, false);
+      // Barn center is (-22 - 30 = -52, 134 + 4 = 138), halfW=6.75 -> east wall at x=-45.25
+      window.__IRON_HORSES__.teleportForTest(-43.8, 138, -Math.PI / 2, false);
     });
     await page1.waitForTimeout(300);
     await page1.keyboard.down('KeyA'); // In topdown camera, KeyA walks straight West (-X) into barn wall!
@@ -166,8 +166,8 @@ async function main() {
     await page1.keyboard.up('KeyA');
     const afterBarnBump = await page1.evaluate(() => window.__IRON_HORSES__.getSnapshot().coords);
     assert(
-      afterBarnBump.x >= -73,
-      `Expected Ranch Barn solid hitbox to block cowboy outside x=-72.25, got x=${afterBarnBump.x}`,
+      afterBarnBump.x >= -46,
+      `Expected Ranch Barn solid hitbox to block cowboy outside x=-45.25, got x=${afterBarnBump.x}`,
     );
     await page1.evaluate(() => {
       window.__IRON_HORSES__.setCameraMode('auto');

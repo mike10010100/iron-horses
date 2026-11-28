@@ -327,10 +327,36 @@ def bake_painterly_ao(obj, ao_radius=1.2, ao_strength=0.46, ground_h=0.55, edge_
     mesh.update()
 
 
-def export_glb(filename, ao_radius=1.2, ao_strength=0.46, ground_h=0.55):
-    # Automatically bake painterly BVH Ambient Occlusion into every mesh before exporting!
+def generate_box_uvs(obj, uv_scale=0.32):
+    """Generates clean world-scale triplanar box-projected UVs (`TEXCOORD_0`) so illustrated textures never stretch."""
+    if obj is None or obj.type != "MESH" or len(obj.data.polygons) == 0:
+        return
+    mesh = obj.data
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    uv_layer = bm.loops.layers.uv.verify()
+    for face in bm.faces:
+        n = face.normal
+        ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
+        for loop in face.loops:
+            co = loop.vert.co
+            if az >= ax and az >= ay:
+                u, v = co.x * uv_scale, co.y * uv_scale
+            elif ax >= ay and ax >= az:
+                u, v = co.y * uv_scale, co.z * uv_scale
+            else:
+                u, v = co.x * uv_scale, co.z * uv_scale
+            loop[uv_layer].uv = (u, v)
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.update()
+
+
+def export_glb(filename, ao_radius=1.2, ao_strength=0.46, ground_h=0.55, uv_scale=0.32):
+    # Automatically generate clean box-projected UVs + bake painterly BVH Ambient Occlusion before exporting!
     for obj in bpy.context.scene.objects:
         if obj.type == "MESH":
+            generate_box_uvs(obj, uv_scale=uv_scale)
             wz_off = obj.matrix_world.translation.z
             bake_painterly_ao(
                 obj,
@@ -350,6 +376,7 @@ def export_glb(filename, ao_radius=1.2, ao_strength=0.46, ground_h=0.55):
         export_normals=True,
         export_tangents=False,
         export_vertex_color="ACTIVE",
+        export_texcoords=True,
     )
     size_kb = os.path.getsize(path) / 1024.0
     print(f"  ✓ Exported {filename} ({size_kb:.1f} KB)")
@@ -968,7 +995,37 @@ def build_classic_loco_glb():
     add_bevel(roof_obj, width=0.025, segments=2)
     set_smooth(roof_obj)
     body_parts.append(roof_obj)
-    body_parts.append(make_box("RoofMonitor", (1.16, cab_len * 0.64, 0.22), m_iron, loc=(0, cab_y + 0.06, 3.74), bevel=0.04))
+
+    # Sculpted Western Leather Saddle + Brass Horn + High Cantle + Blanketed Cinch strapped atop the Iron Horse!
+    m_saddle = make_mat("Mat_Saddle", (0.44, 0.24, 0.12), roughness=0.78)
+    m_blanket = make_mat("Mat_Blanket", (0.76, 0.22, 0.16), roughness=0.90)
+    sad_y = cab_y - 0.12
+    # Woven red saddle blanket draped across the curved roof crest
+    body_parts.append(make_box("SaddleBlanket", (1.28, 1.18, 0.08), m_blanket, loc=(0, sad_y, 3.74), bevel=0.025))
+    # Contoured leather saddle seat, pommel arch, brass-capped horn & raised rear cantle!
+    body_parts.append(make_box("SaddleSeat", (0.76, 0.88, 0.16), m_saddle, loc=(0, sad_y, 3.84), bevel=0.05))
+    body_parts.append(make_box("SaddleCantle", (0.72, 0.18, 0.30), m_saddle, loc=(0, sad_y + 0.38, 3.98), rot=(0.25, 0, 0), bevel=0.05))
+    body_parts.append(make_box("SaddlePommel", (0.64, 0.18, 0.26), m_saddle, loc=(0, sad_y - 0.38, 3.96), rot=(-0.2, 0, 0), bevel=0.05))
+    body_parts.append(make_cylinder("SaddleHorn", 0.048, 0.075, 0.18, 10, m_brass, loc=(0, sad_y - 0.42, 4.14)))
+    # Side leather fenders & brass stirrups hanging down flanks
+    for sx in (-0.48, 0.48):
+        body_parts.append(make_box(f"SaddleFender_{sx}", (0.08, 0.36, 0.42), m_saddle, loc=(sx, sad_y - 0.04, 3.70), rot=(0, sx * 0.55, 0), bevel=0.02))
+        body_parts.append(make_box(f"Stirrup_{sx}", (0.06, 0.16, 0.16), m_brass, loc=(sx * 1.18, sad_y - 0.06, 3.48), bevel=0.015))
+    # Sweeping leather reins running from saddle horn forward to the brass steam dome!
+    for sx in (-0.20, 0.20):
+        body_parts.append(
+            make_tube(
+                f"LeatherRein_{sx}",
+                [
+                    (sx * 0.9, sad_y - 0.36, 4.12),
+                    (sx * 1.25, sad_y - 1.15, 3.42),
+                    (sx * 1.15, boiler_y + 0.72, 3.25),
+                ],
+                0.024,
+                m_saddle,
+                segs=6,
+            )
+        )
 
     body_mesh = join_objects(body_parts, "LocoBody", parent=root, pivot_world=(0, 0, 0))
 
@@ -1155,68 +1212,100 @@ def build_streamliner_glb():
 
 def build_ranch_barn_glb():
     reset_scene()
-    m_barn = make_mat("Mat_BarnRed", (0.56, 0.16, 0.12), roughness=0.84)
-    m_wood = make_mat("Mat_Timber", (0.48, 0.33, 0.20), roughness=0.88)
-    m_trim = make_mat("Mat_Trim", (0.90, 0.85, 0.75), roughness=0.80)
-    m_roof = make_mat("Mat_Roof", (0.24, 0.17, 0.12), roughness=0.90)
-    m_iron = make_mat("Mat_Iron", (0.14, 0.16, 0.19), metallic=0.78, roughness=0.45)
-    m_win = make_mat("Mat_WindowGlow", (0.95, 0.78, 0.44), roughness=0.2, emission=(0.95, 0.72, 0.35), emission_strength=0.9)
+    m_barn = make_mat("Mat_BarnRed", (0.62, 0.19, 0.14), roughness=0.84)
+    m_wood = make_mat("Mat_Timber", (0.48, 0.32, 0.18), roughness=0.88)
+    m_trim = make_mat("Mat_Trim", (0.92, 0.87, 0.76), roughness=0.80)
+    m_roof = make_mat("Mat_Roof", (0.28, 0.21, 0.16), roughness=0.90)
+    m_stone = make_mat("Mat_Stone", (0.52, 0.44, 0.36), roughness=0.92)
+    m_iron = make_mat("Mat_Iron", (0.16, 0.18, 0.21), metallic=0.78, roughness=0.45)
+    m_win = make_mat("Mat_WindowGlow", (0.98, 0.78, 0.40), roughness=0.25, emission=(0.96, 0.70, 0.32), emission_strength=0.65)
 
     parts = []
-    # Main barn shell + horizontal clapboard siding ridges
-    parts.append(make_box("BarnCore", (13.0, 17.4, 6.8), m_barn, loc=(0, 0, 3.4), bevel=0.06))
-    for z_plank in [0.8, 1.8, 2.8, 3.8, 4.8, 5.8]:
-        parts.append(make_box(f"Clap_{z_plank}", (13.18, 17.56, 0.12), m_barn, loc=(0, 0, z_plank), bevel=0.02))
+    # DEEP STONE MASONRY FOUNDATION SKIRT (extends -2.2m below ground so barn NEVER floats on any slope!)
+    parts.append(make_box("BarnFoundation", (13.6, 18.0, 2.85), m_stone, loc=(0, 0, -0.78), bevel=0.08))
+    parts.append(make_box("FoundationLedge", (13.85, 18.25, 0.26), m_stone, loc=(0, 0, 0.62), bevel=0.04))
 
-    # Authentic Gambrel Roof + Exposed Overhanging Rafters + Ventilator Cupola!
+    # Main timber barn shell + architectural vertical board-and-batten ribs
+    parts.append(make_box("BarnCore", (13.0, 17.4, 6.45), m_barn, loc=(0, 0, 3.85), bevel=0.05))
+    for y_rib in [-7.5, -5.0, -2.5, 0.0, 2.5, 5.0, 7.5]:
+        parts.append(make_box(f"BattenSide_{y_rib}", (13.18, 0.18, 6.42), m_barn, loc=(0, y_rib, 3.85), bevel=0.02))
+
+    # Authentic Gambrel Roof + Exposed Overhanging Rafters + Ridge Beam + Ventilator Cupola!
     bm_g = bmesh.new()
-    pts_xz = [(-7.2, 6.55), (-4.4, 10.35), (0.0, 12.15), (4.4, 10.35), (7.2, 6.55)]
-    f_verts = [bm_g.verts.new((x, -9.5, z)) for x, z in pts_xz]
-    b_verts = [bm_g.verts.new((x, 9.5, z)) for x, z in pts_xz]
+    pts_xz = [(-7.35, 6.85), (-4.45, 10.65), (0.0, 12.45), (4.45, 10.65), (7.35, 6.85)]
+    f_verts = [bm_g.verts.new((x, -9.65, z)) for x, z in pts_xz]
+    b_verts = [bm_g.verts.new((x, 9.65, z)) for x, z in pts_xz]
     for i in range(len(pts_xz) - 1):
         bm_g.faces.new((f_verts[i], f_verts[i + 1], b_verts[i + 1], b_verts[i]))
-    # Gable end walls (red barn fill)
     gable_bm = bmesh.new()
     for y_end in (-8.72, 8.72):
-        gv = [gable_bm.verts.new((x, y_end, z)) for x, z in [(-6.5, 6.7), (-4.2, 10.2), (0.0, 11.95), (4.2, 10.2), (6.5, 6.7)]]
+        gv = [gable_bm.verts.new((x, y_end, z)) for x, z in [(-6.5, 7.0), (-4.25, 10.5), (0.0, 12.25), (4.25, 10.5), (6.5, 7.0)]]
         gable_bm.faces.new(gv if y_end > 0 else list(reversed(gv)))
     gable_obj = create_mesh_obj("GableWalls", gable_bm, m_barn)
     add_solidify(gable_obj, thickness=0.22)
     parts.append(gable_obj)
 
     roof = create_mesh_obj("GambrelRoof", bm_g, m_roof)
-    add_solidify(roof, thickness=0.28)
-    add_bevel(roof, width=0.04, segments=2)
+    add_solidify(roof, thickness=0.30)
+    add_bevel(roof, width=0.04, segments=1)
     parts.append(roof)
 
-    # Roof Cupola Ventilator Tower + Mini Peak Roof
-    parts.append(make_box("CupolaBase", (2.4, 2.6, 1.9), m_trim, loc=(0, 0, 12.6), bevel=0.05))
-    parts.append(make_box("CupolaLouver", (2.52, 2.72, 0.8), m_wood, loc=(0, 0, 12.85), bevel=0.02))
-    parts.append(make_cylinder("CupolaRoof", 2.05, 0.05, 1.4, 4, m_roof, loc=(0, 0, 14.15), rot=(0, 0, math.pi / 4)))
+    # Cream fascia trim boards along gambrel gable ends + ridge beam
+    parts.append(make_box("RidgeBeam", (0.34, 19.6, 0.32), m_trim, loc=(0, 0, 12.55), bevel=0.03))
+    for yr in (-8.4, -5.6, -2.8, 0.0, 2.8, 5.6, 8.4):
+        for sx in (-6.95, 6.95):
+            parts.append(make_box(f"RafterTail_{sx}_{yr}", (0.85, 0.16, 0.22), m_wood, loc=(sx, yr, 6.72), bevel=0.02))
 
-    # White corner pilasters + X-Braced Double Sliding Engine Doors on Iron Roller Track (+X side faces Corral!)
+    # Roof Cupola Ventilator Tower + Mini Peak Roof + Weathervane spire
+    parts.append(make_box("CupolaBase", (2.4, 2.6, 1.9), m_trim, loc=(0, 0, 12.95), bevel=0.05))
+    parts.append(make_box("CupolaLouver", (2.54, 2.74, 0.82), m_wood, loc=(0, 0, 13.15), bevel=0.02))
+    parts.append(make_cylinder("CupolaRoof", 2.1, 0.05, 1.45, 4, m_roof, loc=(0, 0, 14.52), rot=(0, 0, math.pi / 4)))
+    parts.append(make_cylinder("WeatherSpire", 0.04, 0.03, 1.45, 6, m_iron, loc=(0, 0, 15.65)))
+    parts.append(make_box("WeatherArrow", (1.25, 0.06, 0.14), m_iron, loc=(0, 0, 16.05), bevel=0.01))
+
+    # Cream corner pilasters + X-Braced Double Sliding Engine Doors on Iron Roller Track (+X side faces Corral!)
     for sx in (-6.52, 6.52):
         for sy in (-8.72, 8.72):
-            parts.append(make_box(f"Corner_{sx}_{sy}", (0.44, 0.44, 6.9), m_trim, loc=(sx, sy, 3.45), bevel=0.04))
+            parts.append(make_box(f"Corner_{sx}_{sy}", (0.48, 0.48, 6.65), m_trim, loc=(sx, sy, 3.85), bevel=0.04))
 
-    parts.append(make_box("SlideDoor", (0.30, 5.8, 5.2), m_barn, loc=(6.62, 0, 2.6), bevel=0.04))
-    parts.append(make_box("DoorTrack", (0.18, 11.4, 0.18), m_iron, loc=(6.82, 0, 5.45), bevel=0.02))
+    parts.append(make_box("SlideDoor", (0.32, 5.8, 5.15), m_barn, loc=(6.62, 0, 3.22), bevel=0.04))
+    parts.append(make_box("DoorTrack", (0.20, 11.4, 0.20), m_iron, loc=(6.84, 0, 6.02), bevel=0.02))
     for dy_bar in (-2.85, 0.0, 2.85):
-        parts.append(make_box(f"DoorStile_{dy_bar}", (0.36, 0.24, 5.25), m_trim, loc=(6.66, dy_bar, 2.6), bevel=0.02))
-    for dz_bar in (0.14, 5.16):
-        parts.append(make_box(f"DoorRail_{dz_bar}", (0.36, 5.9, 0.24), m_trim, loc=(6.66, 0, dz_bar), bevel=0.02))
+        parts.append(make_box(f"DoorStile_{dy_bar}", (0.38, 0.24, 5.20), m_trim, loc=(6.68, dy_bar, 3.22), bevel=0.02))
+    for dz_bar in (0.75, 5.75):
+        parts.append(make_box(f"DoorRail_{dz_bar}", (0.38, 5.9, 0.24), m_trim, loc=(6.68, 0, dz_bar), bevel=0.02))
     for ang_x in (0.82, -0.82):
-        parts.append(make_box(f"XBrace_{ang_x}", (0.34, 3.4, 0.20), m_trim, loc=(6.68, -1.42, 2.65), rot=(ang_x, 0, 0), bevel=0.02))
-        parts.append(make_box(f"XBraceR_{ang_x}", (0.34, 3.4, 0.20), m_trim, loc=(6.68, 1.42, 2.65), rot=(ang_x, 0, 0), bevel=0.02))
+        parts.append(make_box(f"XBrace_{ang_x}", (0.36, 3.35, 0.20), m_trim, loc=(6.70, -1.42, 3.25), rot=(ang_x, 0, 0), bevel=0.02))
+        parts.append(make_box(f"XBraceR_{ang_x}", (0.36, 3.35, 0.20), m_trim, loc=(6.70, 1.42, 3.25), rot=(ang_x, 0, 0), bevel=0.02))
 
-    # Warm glowing recessed hayloft window + protruding hay-hoist timber beam + iron pulley!
-    parts.append(make_box("LoftWinFrame", (0.28, 2.1, 2.3), m_trim, loc=(6.55, 0, 8.5), bevel=0.04))
-    parts.append(make_box("LoftWinGlass", (0.22, 1.7, 1.9), m_win, loc=(6.62, 0, 8.5), bevel=0.01))
-    parts.append(make_box("HoistBeam", (2.6, 0.34, 0.34), m_wood, loc=(7.6, 0, 10.6), bevel=0.03))
-    parts.append(make_cylinder("HoistPulley", 0.32, 0.32, 0.14, 14, m_iron, loc=(8.6, 0, 10.15), rot=(math.pi / 2, 0, 0)))
+    # Covered Timber Porch Lean-To Awning flanking the barn door on corral side (+X) with wooden posts!
+    for py_aw in (-6.2, 6.2):
+        parts.append(make_box(f"PorchRoof_{py_aw}", (3.2, 4.4, 0.18), m_roof, loc=(8.0, py_aw, 4.65), rot=(0, 0.28, 0), bevel=0.03))
+        for dy_p in (-1.9, 1.9):
+            parts.append(make_box(f"PorchPost_{py_aw}_{dy_p}", (0.26, 0.26, 4.65), m_wood, loc=(9.35, py_aw + dy_p, 2.15), bevel=0.02))
+
+    # Real Mullioned Hayloft Window + Open Hinged Plank Shutters + Hay-Hoist Beam & Pulley (ZERO floating white square!)
+    parts.append(make_box("LoftFrame", (0.34, 2.3, 2.5), m_trim, loc=(6.58, 0, 8.75), bevel=0.04))
+    parts.append(make_box("LoftPane", (0.24, 1.85, 2.05), m_win, loc=(6.60, 0, 8.75), bevel=0.01))
+    # Dark wood window muntin crossbars breaking up the glass authentically!
+    parts.append(make_box("LoftMuntinV", (0.32, 0.12, 2.12), m_wood, loc=(6.68, 0, 8.75), bevel=0.01))
+    parts.append(make_box("LoftMuntinH", (0.32, 1.92, 0.12), m_wood, loc=(6.68, 0, 8.75), bevel=0.01))
+    for sy_sh in (-1.52, 1.52):
+        parts.append(make_box(f"LoftShutter_{sy_sh}", (0.14, 0.92, 2.35), m_wood, loc=(6.70, sy_sh, 8.75), bevel=0.02))
+
+    # Side Mullioned Stable Windows along both gable ends (-Y and +Y) for rich 360-degree silhouette!
+    for y_end in (-8.78, 8.78):
+        for wx in (-3.2, 3.2):
+            parts.append(make_box(f"SideWinF_{y_end}_{wx}", (1.85, 0.28, 1.95), m_trim, loc=(wx, y_end, 4.15), bevel=0.03))
+            parts.append(make_box(f"SideWinG_{y_end}_{wx}", (1.45, 0.20, 1.55), m_win, loc=(wx, y_end + (0.04 if y_end > 0 else -0.04), 4.15)))
+            parts.append(make_box(f"SideWinMV_{y_end}_{wx}", (0.10, 0.28, 1.62), m_wood, loc=(wx, y_end + (0.08 if y_end > 0 else -0.08), 4.15)))
+            parts.append(make_box(f"SideWinMH_{y_end}_{wx}", (1.52, 0.28, 0.10), m_wood, loc=(wx, y_end + (0.08 if y_end > 0 else -0.08), 4.15)))
+
+    parts.append(make_box("HoistBeam", (2.6, 0.34, 0.34), m_wood, loc=(7.65, 0, 10.95), bevel=0.03))
+    parts.append(make_cylinder("HoistPulley", 0.32, 0.32, 0.14, 14, m_iron, loc=(8.65, 0, 10.48), rot=(math.pi / 2, 0, 0)))
 
     join_objects(parts, "RanchBarn", pivot_world=(0, 0, 0))
-    export_glb("ranch_barn.glb", ao_radius=3.2, ao_strength=0.52, ground_h=1.35)
+    export_glb("ranch_barn.glb", ao_radius=3.2, ao_strength=0.48, ground_h=1.35, uv_scale=0.22)
 
 
 # ==================== 5. BANDED RAILROAD TRESTLE WATER TOWER ====================
@@ -1230,10 +1319,10 @@ def build_water_tower_glb():
     m_stone = make_mat("Mat_Stone", (0.48, 0.44, 0.38), roughness=0.92)
 
     parts = []
-    # Stone pier footings + 4 heavy trestle timber columns + X-bracing bents
+    # Deep stone pier footings (extends -1.6m below ground!) + 4 heavy trestle timber columns + X-bracing bents
     for lx in (-1.75, 1.75):
         for ly in (-1.75, 1.75):
-            parts.append(make_box(f"Pier_{lx}_{ly}", (0.85, 0.85, 0.70), m_stone, loc=(lx, ly, 0.35), bevel=0.06))
+            parts.append(make_box(f"Pier_{lx}_{ly}", (0.95, 0.95, 2.30), m_stone, loc=(lx, ly, -0.45), bevel=0.06))
             parts.append(make_box(f"Post_{lx}_{ly}", (0.42, 0.42, 6.8), m_wood, loc=(lx, ly, 3.85), bevel=0.03))
     # Horizontal timber girts & diagonal X-braces
     for hz in (2.6, 5.2, 7.1):
@@ -1623,6 +1712,158 @@ def build_signpost_glb():
     export_glb("signpost.glb", ao_radius=1.0, ao_strength=0.45, ground_h=0.55)
 
 
+# ==================== 12. TWISTED DESERT JUNIPER / COTTONWOOD TREE ====================
+
+
+def build_juniper_tree_glb():
+    reset_scene()
+    m_bark = make_mat("Mat_Bark", (0.38, 0.25, 0.16), roughness=0.92)
+    m_leaf = make_mat("Mat_TreeLeaf", (0.34, 0.49, 0.26), roughness=0.86)
+    m_leaf_hi = make_mat("Mat_TreeLeafLight", (0.50, 0.62, 0.30), roughness=0.84)
+
+    parts = []
+    # Gnarled twisted Southwestern juniper trunk + buttress roots extending -0.6m into ground!
+    parts.append(
+        make_tube(
+            "TrunkMain",
+            [(0.0, 0.0, -0.6), (0.08, -0.05, 0.8), (-0.12, 0.14, 2.2), (0.10, 0.08, 3.5), (0.28, -0.18, 4.55)],
+            0.34,
+            m_bark,
+            segs=7,
+        )
+    )
+    branches = [
+        [(0.0, 0.06, 2.1), (-0.95, 0.55, 2.85), (-1.75, 0.88, 3.45)],
+        [(0.04, 0.08, 2.7), (1.05, 0.62, 3.35), (1.85, 0.95, 3.85)],
+        [(-0.08, 0.10, 2.9), (-0.55, -1.05, 3.55), (-0.95, -1.65, 4.10)],
+        [(0.12, -0.04, 3.4), (0.95, -0.82, 4.05), (1.42, -1.18, 4.55)],
+    ]
+    for bi, pts in enumerate(branches):
+        parts.append(make_tube(f"Branch_{bi}", pts, 0.15, m_bark, segs=6))
+
+    # Layered sculptural BotW / Moebius stylized foliage cushions (crisp comic silhouettes, low poly!)
+    clouds = [
+        ((0.22, -0.12, 5.10), (1.75, 1.55, 0.98), m_leaf_hi),
+        ((-1.65, 0.82, 3.85), (1.45, 1.32, 0.84), m_leaf),
+        ((1.82, 0.92, 4.20), (1.40, 1.25, 0.82), m_leaf_hi),
+        ((-0.92, -1.55, 4.45), (1.35, 1.22, 0.78), m_leaf),
+        ((1.35, -1.12, 4.82), (1.28, 1.18, 0.76), m_leaf_hi),
+        ((-0.35, 0.25, 4.45), (1.65, 1.48, 0.92), m_leaf),
+    ]
+    for ci, (loc, sc, mat) in enumerate(clouds):
+        bm = bmesh.new()
+        bmesh.ops.create_icosphere(bm, subdivisions=1, radius=1.0)
+        for v in bm.verts:
+            puff = 0.86 + 0.18 * math.sin(v.co.x * 3.4 + ci * 1.7) * math.cos(v.co.y * 3.1 - v.co.z * 2.6)
+            v.co.x *= sc[0] * puff
+            v.co.y *= sc[1] * puff
+            v.co.z = (v.co.z * 0.72 if v.co.z < 0 else v.co.z) * sc[2] * puff
+        obj = create_mesh_obj(f"Canopy_{ci}", bm, mat, loc=loc)
+        set_smooth(obj)
+        parts.append(obj)
+
+    join_objects(parts, "JuniperTree", pivot_world=(0, 0, 0))
+    export_glb("juniper_tree.glb", ao_radius=2.2, ao_strength=0.45, ground_h=1.2)
+
+
+# ==================== 13. STACKED WESTERN GOLDEN HAY BALES ====================
+
+
+def build_hay_bale_glb():
+    reset_scene()
+    m_hay = make_mat("Mat_Hay", (0.86, 0.68, 0.26), roughness=0.92)
+    m_twine = make_mat("Mat_Twine", (0.34, 0.22, 0.12), roughness=0.90)
+
+    parts = []
+    bales = [
+        ((-0.58, 0.0, 0.36), (1.05, 1.55, 0.72), (0, 0, 0.08)),
+        ((0.62, 0.12, 0.36), (1.05, 1.55, 0.72), (0, 0, -0.14)),
+        ((0.02, -0.04, 1.06), (1.05, 1.52, 0.70), (0, 0, 0.32)),
+    ]
+    for bi, (loc, sz, rot) in enumerate(bales):
+        parts.append(make_box(f"Hay_{bi}", sz, m_hay, loc=loc, rot=rot, bevel=0.09, segs=1))
+        for ty in (-0.38, 0.38):
+            parts.append(
+                make_box(
+                    f"Twine_{bi}_{ty}",
+                    (sz[0] + 0.04, 0.05, sz[2] + 0.04),
+                    m_twine,
+                    loc=(loc[0] - math.sin(rot[2]) * ty, loc[1] + math.cos(rot[2]) * ty, loc[2]),
+                    rot=rot,
+                    bevel=0.01,
+                )
+            )
+    join_objects(parts, "HayBaleStack", pivot_world=(0, 0, 0))
+    export_glb("hay_bale.glb", ao_radius=1.0, ao_strength=0.45, ground_h=0.4)
+
+
+# ==================== 14. RANCH WATER TROUGH & HANGING LANTERN HITCHING POST ====================
+
+
+def build_water_trough_glb():
+    reset_scene()
+    m_wood = make_mat("Mat_Timber", (0.46, 0.30, 0.17), roughness=0.88)
+    m_iron = make_mat("Mat_Iron", (0.16, 0.18, 0.21), metallic=0.78, roughness=0.45)
+    m_water = make_mat("Mat_TroughWater", (0.20, 0.64, 0.72), roughness=0.14)
+    m_glow = make_mat("Mat_Glow", (1.0, 0.90, 0.56), roughness=0.15, emission=(1.0, 0.80, 0.38), emission_strength=2.2)
+
+    parts = []
+    # Wooden trough box + iron reinforcement bands + turquoise water surface
+    parts.append(make_box("TroughBase", (2.6, 0.96, 0.14), m_wood, loc=(0, 0, 0.24), bevel=0.02))
+    for sy in (-0.44, 0.44):
+        parts.append(make_box(f"TroughWall_{sy}", (2.64, 0.10, 0.76), m_wood, loc=(0, sy, 0.56), bevel=0.02))
+    for sx in (-1.28, 1.28):
+        parts.append(make_box(f"TroughEnd_{sx}", (0.10, 0.96, 0.76), m_wood, loc=(sx, 0, 0.56), bevel=0.02))
+        parts.append(make_box(f"TroughLeg_{sx}", (0.18, 0.88, 0.26), m_wood, loc=(sx * 0.82, 0, 0.12), bevel=0.02))
+        parts.append(make_box(f"Band_{sx}", (0.08, 1.02, 0.08), m_iron, loc=(sx * 0.65, 0, 0.62), bevel=0.01))
+    parts.append(make_box("WaterSurface", (2.44, 0.80, 0.08), m_water, loc=(0, 0, 0.80), bevel=0.01))
+
+    # Adjacent tall frontier lantern post with bracket & warm glowing brass lantern!
+    parts.append(make_box("LanternPost", (0.20, 0.20, 3.65), m_wood, loc=(-1.85, 0, 1.75), bevel=0.025))
+    parts.append(make_box("LanternArm", (0.85, 0.12, 0.12), m_wood, loc=(-1.48, 0, 3.35), bevel=0.015))
+    parts.append(make_cylinder("LanternCap", 0.24, 0.08, 0.18, 8, m_iron, loc=(-1.12, 0, 3.06)))
+    parts.append(make_cylinder("LanternGlass", 0.14, 0.13, 0.28, 8, m_glow, loc=(-1.12, 0, 2.86)))
+    parts.append(make_cylinder("LanternBase", 0.19, 0.16, 0.09, 8, m_iron, loc=(-1.12, 0, 2.68)))
+
+    join_objects(parts, "WaterTroughLantern", pivot_world=(0, 0, 0))
+    export_glb("water_trough.glb", ao_radius=1.2, ao_strength=0.45, ground_h=0.45)
+
+
+# ==================== 15. MONUMENT VALLEY LAYERED SANDSTONE OUTCROP SPIRE ====================
+
+
+def build_cliff_outcrop_glb():
+    reset_scene()
+    m_rock = make_mat("Mat_Sandstone", (0.76, 0.37, 0.21), roughness=0.90)
+
+    parts = []
+    # Dramatic stepped Monument Valley / Sable red-rock monolith cluster with broad talus plinth!
+    towers = [
+        ((0.0, 0.0, 3.2), (2.4, 2.1, 4.4), (0.04, -0.03, 0.15)),
+        ((2.2, 0.8, 1.8), (1.85, 1.65, 2.6), (-0.05, 0.06, 0.9)),
+        ((-2.0, -0.6, 1.4), (1.95, 1.55, 2.1), (0.03, 0.04, -0.6)),
+    ]
+    for ti, (loc, sc, rot) in enumerate(towers):
+        bm = bmesh.new()
+        bmesh.ops.create_icosphere(bm, subdivisions=2, radius=1.0)
+        for v in bm.verts:
+            # Flat mesa-tabletop top + stepped horizontal erosion shelves!
+            z_norm = v.co.z
+            if z_norm > 0.55:
+                z_norm = 0.55 + (z_norm - 0.55) * 0.20
+            shelf = 0.86 + 0.22 * math.sin(z_norm * 8.5 + ti * 1.9) + 0.10 * math.cos(v.co.x * 2.8 - v.co.y * 2.4)
+            taper = 1.18 - max(0.0, z_norm) * 0.34
+            v.co.x *= sc[0] * shelf * taper
+            v.co.y *= sc[1] * shelf * taper
+            v.co.z = z_norm * sc[2]
+        obj = create_mesh_obj(f"Outcrop_{ti}", bm, m_rock, loc=loc, rot=rot)
+        set_smooth(obj)
+        parts.append(obj)
+
+    join_objects(parts, "CliffOutcrop", pivot_world=(0, 0, 0))
+    export_glb("cliff_outcrop.glb", ao_radius=3.2, ao_strength=0.50, ground_h=1.5, uv_scale=0.18)
+
+
 if __name__ == "__main__":
     print(f"Building Iron Horses studio GLB assets with Blender {bpy.app.version_string}...")
     build_cowboy_glb()
@@ -1636,4 +1877,8 @@ if __name__ == "__main__":
     build_desert_bush_glb()
     build_wood_crate_glb()
     build_signpost_glb()
-    print("All 11 studio GLB assets generated with BVH-baked painterly AO!")
+    build_juniper_tree_glb()
+    build_hay_bale_glb()
+    build_water_trough_glb()
+    build_cliff_outcrop_glb()
+    print("All 15 UV-mapped studio GLB assets generated with BVH-baked painterly AO!")

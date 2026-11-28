@@ -12,7 +12,11 @@ export type ModelKey =
   | 'mesa_boulder'
   | 'desert_bush'
   | 'wood_crate'
-  | 'signpost';
+  | 'signpost'
+  | 'juniper_tree'
+  | 'hay_bale'
+  | 'water_trough'
+  | 'cliff_outcrop';
 
 const MODEL_PATHS: Record<ModelKey, string> = {
   cowboy: './models/cowboy.glb',
@@ -26,6 +30,10 @@ const MODEL_PATHS: Record<ModelKey, string> = {
   desert_bush: './models/desert_bush.glb',
   wood_crate: './models/wood_crate.glb',
   signpost: './models/signpost.glb',
+  juniper_tree: './models/juniper_tree.glb',
+  hay_bale: './models/hay_bale.glb',
+  water_trough: './models/water_trough.glb',
+  cliff_outcrop: './models/cliff_outcrop.glb',
 };
 
 const loadedTemplates = new Map<ModelKey, THREE.Group>();

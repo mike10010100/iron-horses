@@ -542,89 +542,79 @@ export function createLocomotiveVisual(
     roughness: 0.9,
   });
 
-  // ==================== BLENDER 5.0 STUDIO `.GLB` LOCOMOTIVE PIPELINE ====================
+  // ==================== BLENDER 5.0 STUDIO `.GLB` LOCOMOTIVE PIPELINE (GRAPHIC-NOVEL CEL SHADED!) ====================
   const studioKey = isStreamliner ? 'loco_streamliner' : 'loco_classic';
   const studioClone = getStudioModelClone(studioKey);
   if (studioClone) {
-    // Painterly BVH-AO weathered railroad PBR materials (vertexColors multiplies Blender BVH AO & edge wear!)
-    const studioPrimaryMat = new THREE.MeshStandardMaterial({
+    const toonGrad = textures?.toonGradient ?? null;
+    // Hand-inked riveted graphic-novel cel-shaded locomotive materials (zero harsh plastic specular hotspots!)
+    const studioPrimaryMat = new THREE.MeshToonMaterial({
       color: heritagePrimary,
+      map: isStreamliner ? null : (textures?.metalSteel ?? null),
+      gradientMap: toonGrad,
       vertexColors: true,
-      envMap,
-      envMapIntensity: isStreamliner ? 0.95 : 0.52,
-      roughness: isStreamliner ? 0.28 : 0.56,
-      metalness: isStreamliner ? 0.58 : 0.32,
     });
-    applyRailroadWeathering(studioPrimaryMat);
 
-    const studioSecondaryMat = new THREE.MeshStandardMaterial({
+    const studioSecondaryMat = new THREE.MeshToonMaterial({
       color: heritageSecondary,
+      gradientMap: toonGrad,
       vertexColors: true,
-      envMap,
-      envMapIntensity: 0.68,
-      roughness: 0.44,
-      metalness: 0.52,
     });
 
-    const studioIronMat = new THREE.MeshStandardMaterial({
-      color: '#23262e',
+    const studioIronMat = new THREE.MeshToonMaterial({
+      color: '#2c303a',
+      map: textures?.metalSteel ?? null,
+      gradientMap: toonGrad,
       vertexColors: true,
-      envMap,
-      envMapIntensity: 0.64,
-      roughness: 0.5,
-      metalness: 0.68,
-    });
-    applyRailroadWeathering(studioIronMat);
-
-    const studioBrassMat = new THREE.MeshStandardMaterial({
-      color: '#e0b04c',
-      vertexColors: true,
-      envMap,
-      envMapIntensity: 1.15,
-      roughness: 0.26,
-      metalness: 0.86,
     });
 
-    const studioCopperMat = new THREE.MeshStandardMaterial({
-      color: '#c47142',
+    const studioBrassMat = new THREE.MeshToonMaterial({
+      color: '#e8b648',
+      gradientMap: toonGrad,
       vertexColors: true,
-      envMap,
-      envMapIntensity: 0.96,
-      roughness: 0.34,
-      metalness: 0.78,
     });
 
-    const studioWheelMat = new THREE.MeshStandardMaterial({
+    const studioCopperMat = new THREE.MeshToonMaterial({
+      color: '#cf7440',
+      gradientMap: toonGrad,
+      vertexColors: true,
+    });
+
+    const studioWheelMat = new THREE.MeshToonMaterial({
       color: genome.wheelColor,
+      gradientMap: toonGrad,
       vertexColors: true,
-      roughness: 0.46,
-      metalness: 0.38,
     });
 
-    const studioSteelMat = new THREE.MeshStandardMaterial({
-      color: '#d8e0ea',
+    const studioSteelMat = new THREE.MeshToonMaterial({
+      color: '#dce4ef',
+      gradientMap: toonGrad,
       vertexColors: true,
-      envMap,
-      envMapIntensity: 1.0,
-      roughness: 0.24,
-      metalness: 0.86,
     });
 
-    const studioCoalMat = new THREE.MeshStandardMaterial({
-      color: '#1b1d24',
+    const studioCoalMat = new THREE.MeshToonMaterial({
+      color: '#22242c',
+      gradientMap: toonGrad,
       vertexColors: true,
-      roughness: 0.76,
-      metalness: 0.28,
-      flatShading: true,
     });
 
-    const studioGlassMat = new THREE.MeshStandardMaterial({
-      color: '#1a2e44',
+    const studioGlassMat = new THREE.MeshToonMaterial({
+      color: '#244260',
+      gradientMap: toonGrad,
       vertexColors: true,
-      envMap,
-      envMapIntensity: 1.05,
-      roughness: 0.1,
-      metalness: 0.74,
+    });
+
+    const studioSaddleMat = new THREE.MeshToonMaterial({
+      color: '#7a4522',
+      map: textures?.woodPlank ?? null,
+      gradientMap: toonGrad,
+      vertexColors: true,
+    });
+
+    const studioBlanketMat = new THREE.MeshToonMaterial({
+      color: '#c93c2b',
+      gradientMap: toonGrad,
+      vertexColors: true,
     });
 
     const slotMats: Record<string, THREE.Material> = {
@@ -641,6 +631,8 @@ export function createLocomotiveVisual(
       Mat_Ember: emberMat,
       Mat_Tail: tailGlowMat,
       Mat_Glass: studioGlassMat,
+      Mat_Saddle: studioSaddleMat,
+      Mat_Blanket: studioBlanketMat,
     };
 
     const mapSlot = (m: THREE.Material): THREE.Material => slotMats[m.name] ?? m;
@@ -668,6 +660,7 @@ export function createLocomotiveVisual(
     const locoShadow = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 7.9), shadowDecalMat);
     locoShadow.rotation.x = -Math.PI / 2;
     locoShadow.position.set(0, 0.05, 0.25);
+    locoShadow.layers.set(1);
     root.add(locoShadow);
 
     const locoRoot =
@@ -684,6 +677,7 @@ export function createLocomotiveVisual(
           const tenderShadow = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 4.6), shadowDecalMat);
           tenderShadow.rotation.x = -Math.PI / 2;
           tenderShadow.position.set(0, 0.05, -2.0);
+          tenderShadow.layers.set(1);
           tenderGroup.add(tenderShadow);
           for (const tChild of child.children) {
             if (tChild.name.startsWith('TenderWheel_')) {
@@ -706,10 +700,11 @@ export function createLocomotiveVisual(
       }
     }
 
-    // Soft NaN-proof volumetric warm headlamp glow cone
+    // Soft NaN-proof volumetric warm headlamp glow cone (Layer 1 so it NEVER gets inked as a solid cone!)
     const lightCone = new THREE.Mesh(new THREE.ConeGeometry(0.62, 2.8, 14, 1, true), beamMat);
     lightCone.rotation.x = -Math.PI / 2;
     lightCone.position.set(0, isStreamliner ? 1.98 : 2.84, isStreamliner ? 5.65 : 4.55);
+    lightCone.layers.set(1);
     bodyGroup.add(lightCone);
 
     // Painted brass-framed cab side nameplates on classic/climber/giant/hybrid locomotives
@@ -784,8 +779,8 @@ export function createLocomotiveVisual(
       ? new THREE.Vector3(0, 2.65, 1.65)
       : new THREE.Vector3(0, 2.9, 2.44);
     const riderSeatLocal = isStreamliner
-      ? new THREE.Vector3(0, 3.12, -1.85)
-      : new THREE.Vector3(0, 3.85, -2.04);
+      ? new THREE.Vector3(0, 2.95, -1.75)
+      : new THREE.Vector3(0, 3.68, -1.86);
 
     root.scale.setScalar(genome.scale);
 

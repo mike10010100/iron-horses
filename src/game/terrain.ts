@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { ProceduralTexturePack } from './textures';
 
 /**
  * Handcrafted Redrock Valley Vertical Slice (880m × 880m sculpted Western basin):
@@ -10,7 +11,8 @@ export const WATER_LEVEL = 0.0;
 
 export const LANDMARKS = {
   spawn: new THREE.Vector3(0, 0, 72),
-  ranchCorral: new THREE.Vector3(-46, 0, 128),
+  // Elevated level plateau safely 90m east of the river so the Ranch Barn & Corral NEVER hang over a bank!
+  ranchCorral: new THREE.Vector3(-22, 0, 134),
   riverFord: new THREE.Vector3(-148, 0, 15),
   giantBasin: new THREE.Vector3(-166, 0, -142),
   cliffMesa: new THREE.Vector3(36, 0, -215),
@@ -69,8 +71,8 @@ export function getRiverHalfWidth(z: number): number {
 const FRONTIER_TRAILS: readonly (readonly [number, number])[][] = [
   // 1. Homestead Road: Ranch -> Spawn -> Meadow Crossroads -> River Arch -> River Ford
   [
-    [-46, 110],
-    [-24, 92],
+    [-22, 114],
+    [-12, 94],
     [0, 72],
     [6, 18],
     [-45, 16],
@@ -244,9 +246,9 @@ export function getTerrainHeight(x: number, z: number): number {
   const spawnFlat = 1 - smoothstep(32, 85, spawnDist);
   h = h * (1 - spawnFlat * 0.6) + 2.9 * (spawnFlat * 0.6);
 
-  // Flat packed-earth homestead plateau for Iron Horse Ranch
-  const ranchDist = Math.hypot(x - LANDMARKS.ranchCorral.x, z - LANDMARKS.ranchCorral.z);
-  const ranchFlat = 1 - smoothstep(30, 62, ranchDist);
+  // Flat packed-earth homestead plateau covering BOTH Iron Horse Ranch Barn (-52, 138) AND Corral (-22, 134)!
+  const ranchPadDist = Math.hypot(x - (LANDMARKS.ranchCorral.x - 12), z - (LANDMARKS.ranchCorral.z + 2));
+  const ranchFlat = 1 - smoothstep(42, 68, ranchPadDist);
   h = h * (1 - ranchFlat) + 2.8 * ranchFlat;
 
   // Flat County Fairgrounds oval basin in the SE corner
@@ -343,7 +345,7 @@ export function getBiomeAt(x: number, z: number): BiomeType {
  * - Sculpted multi-banded coral-terracotta/ochre Monument Valley strata cliffs with cool shadow shift
  * - Sun-warmed sandy turquoise riverbanks & glossy wet shoreline
  */
-export function createTerrainMesh(segments = 200): THREE.Mesh {
+export function createTerrainMesh(segments = 200, textures?: ProceduralTexturePack): THREE.Mesh {
   const size = WORLD_HALF_SIZE * 2;
   const row = segments + 1;
   const cell = size / segments;
@@ -358,17 +360,18 @@ export function createTerrainMesh(segments = 200): THREE.Mesh {
     pos.setY(i, h);
   }
 
-  // Curated Firewatch × BotW warm ochre, golden sage, worn terracotta road, and red-rock palette!
+  // Curated Sable × Moebius × BotW warm ochre, golden sage, worn terracotta road, and red-rock palette!
   const colors = new Float32Array(pos.count * 3);
-  const cGoldenOchre = new THREE.Color('#c79d52');
-  const cSunlitSage = new THREE.Color('#9ea957');
-  const cLushBank = new THREE.Color('#7f9b4d');
-  const cTrailDirt = new THREE.Color('#c6824d');
-  const cRanchEarth = new THREE.Color('#bc8352');
-  const cFairDirt = new THREE.Color('#c99560');
+  const dirtMaskArr = new Float32Array(pos.count);
+  const cGoldenOchre = new THREE.Color('#c89c52');
+  const cSunlitSage = new THREE.Color('#98a654');
+  const cLushBank = new THREE.Color('#78984c');
+  const cTrailDirt = new THREE.Color('#c27b47');
+  const cRanchEarth = new THREE.Color('#bc804d');
+  const cFairDirt = new THREE.Color('#c9915b');
   const cWetSand = new THREE.Color('#cfa876');
   const cRiverbed = new THREE.Color('#7a654a');
-  const cRedRock = new THREE.Color('#c75b36');
+  const cRedRock = new THREE.Color('#c95a36');
   const tmp = new THREE.Color();
 
   for (let i = 0; i < pos.count; i++) {
@@ -389,46 +392,49 @@ export function createTerrainMesh(segments = 200): THREE.Mesh {
 
     const n = fbm(x * 0.022, z * 0.022);
     const oval = getFairOvalTrackDistance(x, z);
-    const ranchDist = Math.hypot(x - LANDMARKS.ranchCorral.x, z - LANDMARKS.ranchCorral.z);
+    const ranchDist = Math.hypot(x - (LANDMARKS.ranchCorral.x - 10), z - (LANDMARKS.ranchCorral.z + 2));
     const trail = getTrailFactor(x, z);
+    let dirtWeight = 0;
 
     if (y < WATER_LEVEL + 0.16) {
       tmp.copy(cRiverbed).lerp(cWetSand, smoothstep(-0.75, 0.16, y));
+      dirtWeight = 1;
     } else if (y > 9.5 || slope > 24) {
       tmp.copy(cRedRock);
     } else if (oval.onTrack) {
       const edgeT = Math.abs(oval.signedFromCenterline) / FAIR_OVAL.halfWidth;
       tmp.copy(cFairDirt).lerp(cGoldenOchre, smoothstep(0.84, 1.0, edgeT));
+      dirtWeight = 1 - smoothstep(0.84, 1.0, edgeT);
     } else {
-      // Rich sunlit golden-ochre meadow blended softly with warm sunlit sage pockets
       const gorgeT = smoothstep(75, 165, x);
       const sageMix = clamp01(0.42 + n * 0.48 - gorgeT * 0.32);
       tmp.copy(cGoldenOchre).lerp(cSunlitSage, sageMix * 0.62);
 
-      // Warm terracotta-red canyon earth wash near Painted Gorge & mesa aprons
       if (gorgeT > 0.05) {
         tmp.lerp(cTrailDirt, gorgeT * 0.34);
+        dirtWeight = Math.max(dirtWeight, gorgeT * 0.45);
       }
 
-      // Lush sunlit oasis greens along river bends
       const riverDist = Math.abs(x - getRiverCenterX(z)) - getRiverHalfWidth(z);
       if (riverDist < 22) {
         tmp.lerp(cLushBank, (1 - smoothstep(2.5, 22, Math.max(0, riverDist))) * 0.65);
       }
 
-      // Warm sandy shore transition
-      if (y < 1.35) {
-        tmp.lerp(cWetSand, (1 - smoothstep(0.16, 1.35, y)) * 0.8);
+      if (y < 1.35 && riverDist < 24) {
+        const shoreT = (1 - smoothstep(0.16, 1.35, y)) * 0.8;
+        tmp.lerp(cWetSand, shoreT);
+        dirtWeight = Math.max(dirtWeight, shoreT);
       }
 
-      // Worn dusty terracotta wagon trails connecting landmarks!
       if (trail > 0.01) {
-        tmp.lerp(cTrailDirt, trail * 0.88);
+        tmp.lerp(cTrailDirt, trail * 0.9);
+        dirtWeight = Math.max(dirtWeight, trail);
       }
 
-      // Packed earth homestead yard around Iron Horse Ranch (Barn + Corral + Water Tower!)
-      if (ranchDist < 42) {
-        tmp.lerp(cRanchEarth, (1 - smoothstep(24, 42, ranchDist)) * 0.88);
+      if (ranchDist < 48) {
+        const yardT = (1 - smoothstep(28, 48, ranchDist)) * 0.92;
+        tmp.lerp(cRanchEarth, yardT);
+        dirtWeight = Math.max(dirtWeight, yardT);
       }
 
       if (y > 6.6) {
@@ -439,125 +445,116 @@ export function createTerrainMesh(segments = 200): THREE.Mesh {
     colors[i * 3] = tmp.r;
     colors[i * 3 + 1] = tmp.g;
     colors[i * 3 + 2] = tmp.b;
+    dirtMaskArr[i] = clamp01(dirtWeight);
   }
 
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute('aDirtMask', new THREE.BufferAttribute(dirtMaskArr, 1));
   geo.computeVertexNormals();
 
-  const mat = new THREE.MeshStandardMaterial({
+  // Graphic-novel stepped cel-shaded terrain with 3-layer world-space illustrated texture splatting!
+  const mat = new THREE.MeshToonMaterial({
     vertexColors: true,
-    roughness: 0.92,
-    metalness: 0.0,
+    gradientMap: textures?.toonGradient ?? null,
   });
 
-  // Painterly stylized world-space sandstone strata, soft organic meadow mottling & glossy riverbanks!
-  mat.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-         varying vec3 vTerrainWorldPos;
-         varying vec3 vTerrainWorldNorm;`,
-      )
-      .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-         vTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
-         vTerrainWorldNorm = normalize(mat3(modelMatrix) * objectNormal);`,
-      );
+  if (textures) {
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uDirtTex = { value: textures.terrainDirt };
+      shader.uniforms.uMeadowTex = { value: textures.terrainMeadow };
+      shader.uniforms.uRockTex = { value: textures.terrainRock };
 
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-         varying vec3 vTerrainWorldPos;
-         varying vec3 vTerrainWorldNorm;
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           attribute float aDirtMask;
+           varying vec3 vTerrainWorldPos;
+           varying vec3 vTerrainWorldNorm;
+           varying float vDirtMask;`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+           vTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+           vTerrainWorldNorm = normalize(mat3(modelMatrix) * objectNormal);
+           vDirtMask = aDirtMask;`,
+        );
 
-         float tHash(vec2 p) {
-           vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-           p3 += dot(p3, p3.yzx + 33.33);
-           return fract((p3.x + p3.y) * p3.z);
-         }
-         float tNoise(vec2 p) {
-           vec2 i = floor(p);
-           vec2 f = fract(p);
-           vec2 u = f * f * (3.0 - 2.0 * f);
-           return mix(
-             mix(tHash(i), tHash(i + vec2(1.0, 0.0)), u.x),
-             mix(tHash(i + vec2(0.0, 1.0)), tHash(i + vec2(1.0, 1.0)), u.x),
-             u.y
-           );
-         }`,
-      )
-      .replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-         vec3 wp = vTerrainWorldPos;
-         vec3 wn = normalize(vTerrainWorldNorm);
-         float slopeMask = smoothstep(0.92, 0.72, wn.y);
-         float cliffMask = max(slopeMask, smoothstep(8.2, 11.6, wp.y));
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           uniform sampler2D uDirtTex;
+           uniform sampler2D uMeadowTex;
+           uniform sampler2D uRockTex;
+           varying vec3 vTerrainWorldPos;
+           varying vec3 vTerrainWorldNorm;
+           varying float vDirtMask;
 
-         float fineGrain = tNoise(wp.xz * 1.65);
-         vec3 finalCol = diffuseColor.rgb;
+           float tHash(vec2 p) {
+             vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+             p3 += dot(p3, p3.yzx + 33.33);
+             return fract((p3.x + p3.y) * p3.z);
+           }
+           float tNoise(vec2 p) {
+             vec2 i = floor(p);
+             vec2 f = fract(p);
+             vec2 u = f * f * (3.0 - 2.0 * f);
+             return mix(
+               mix(tHash(i), tHash(i + vec2(1.0, 0.0)), u.x),
+               mix(tHash(i + vec2(0.0, 1.0)), tHash(i + vec2(1.0, 1.0)), u.x),
+               u.y
+             );
+           }`,
+        )
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+           vec3 wp = vTerrainWorldPos;
+           vec3 wn = normalize(vTerrainWorldNorm);
+           float slopeMask = smoothstep(0.92, 0.72, wn.y);
+           float cliffMask = max(slopeMask, smoothstep(8.2, 11.6, wp.y));
 
-         if (cliffMask < 0.995) {
-           // Painterly sunlit broad brushstroke meadow & warm ochre variation (zero mud!)
-           float macroVar = tNoise(wp.xz * 0.038);
-           float midGrain = tNoise(wp.xz * 0.24);
-           float softBrush = (macroVar - 0.5) * 0.16 + (midGrain - 0.5) * 0.10 + (fineGrain - 0.5) * 0.06;
-           vec3 warmShift = mix(vec3(0.94, 0.96, 0.88), vec3(1.10, 1.00, 0.84), smoothstep(0.25, 0.75, macroVar));
-           finalCol = diffuseColor.rgb * warmShift * (1.0 + softBrush);
-         }
+           // Dual-octave world-space illustrated texture sampling (pebbles, dirt cracks, brush meadow, rock ink seams!)
+           vec2 uvFine = wp.xz * 0.085;
+           vec2 uvMacro = wp.xz * 0.024 + vec2(0.37, 0.71);
+           vec3 dirtSample = mix(texture2D(uDirtTex, uvFine).rgb, texture2D(uDirtTex, uvMacro).rgb, 0.34);
+           vec3 meadowSample = mix(texture2D(uMeadowTex, uvFine * 0.9).rgb, texture2D(uMeadowTex, uvMacro).rgb, 0.38);
 
-         if (cliffMask > 0.005) {
-           // Painterly Firewatch terracotta, apricot-ochre & deep rust Monument Valley cliff bands!
-           float warp = tNoise(wp.xz * 0.045) * 2.5;
-           float strataCoord = wp.y * 0.62 + warp;
-           float bandLarge = sin(strataCoord * 2.0) * 0.5 + 0.5;
-           // Slightly stepped painterly band transition for illustrated look
-           float bandStepped = smoothstep(0.28, 0.72, bandLarge);
-           float bandSharpBase = clamp(sin(strataCoord * 5.2 + fineGrain * 0.5) * 0.5 + 0.5, 0.0001, 1.0);
-           float bandSharp = bandSharpBase * bandSharpBase;
-           float vertFlute = smoothstep(0.58, 0.86, tNoise(vec2((wp.x + wp.z) * 0.26, wp.y * 0.07)));
+           // Multiply ground tint by illustrated surface detail (re-centered around 1.0 so palette stays luminous!)
+           vec3 groundDetail = mix(meadowSample, dirtSample, clamp(vDirtMask, 0.0, 1.0));
+           vec3 finalCol = diffuseColor.rgb * (0.48 + groundDetail * 0.82);
 
-           vec3 rockLight = vec3(0.88, 0.54, 0.34);
-           vec3 rockMid   = vec3(0.75, 0.34, 0.20);
-           vec3 rockDark  = vec3(0.46, 0.18, 0.15); // Subtle cool wine-rust shadow crevice!
-           vec3 rockCap   = vec3(0.90, 0.66, 0.44);
+           if (cliffMask > 0.005) {
+             float warp = tNoise(wp.xz * 0.045) * 2.5;
+             float strataCoord = wp.y * 0.62 + warp;
+             float bandStepped = smoothstep(0.28, 0.72, sin(strataCoord * 2.0) * 0.5 + 0.5);
+             vec2 rockUv = vec2((wp.x + wp.z) * 0.045, wp.y * 0.075);
+             vec3 rockTex = texture2D(uRockTex, rockUv).rgb;
 
-           vec3 cliffCol = mix(rockMid, rockLight, bandStepped);
-           cliffCol = mix(cliffCol, rockDark, bandSharp * 0.46);
-           cliffCol = mix(cliffCol, rockDark * 0.82, vertFlute * 0.30);
-           cliffCol *= 0.94 + fineGrain * 0.12;
-           float plateauTop = smoothstep(32.0, 42.0, wp.y) * smoothstep(0.88, 0.98, wn.y);
-           cliffCol = mix(cliffCol, rockCap * (0.95 + fineGrain * 0.10), plateauTop * 0.78);
-           finalCol = mix(finalCol, cliffCol, cliffMask);
-         }
+             vec3 rockLight = vec3(0.92, 0.56, 0.36);
+             vec3 rockMid   = vec3(0.76, 0.34, 0.20);
+             vec3 rockCap   = vec3(0.92, 0.68, 0.45);
+             vec3 cliffCol = mix(rockMid, rockLight, bandStepped) * (0.55 + rockTex * 0.72);
+             float plateauTop = smoothstep(32.0, 42.0, wp.y) * smoothstep(0.88, 0.98, wn.y);
+             cliffCol = mix(cliffCol, rockCap * (0.65 + dirtSample * 0.55), plateauTop * 0.78);
+             finalCol = mix(finalCol, cliffCol, cliffMask);
+           }
 
-         // Warm sun-baked sandy riverbank & gently darkened glossy shoreline (ONLY along the actual river corridor!)
-         float riverX = -148.0 + sin(wp.z * 0.0105) * 32.0 + cos(wp.z * 0.0052 + 0.6) * 18.0;
-         float riverCorridor = 1.0 - smoothstep(26.0, 52.0, abs(wp.x - riverX));
-         if (wp.y < 1.85 && cliffMask < 0.8 && riverCorridor > 0.01) {
-           float sandBand = (1.0 - smoothstep(0.22, 1.75, wp.y)) * (1.0 - cliffMask) * riverCorridor;
-           vec3 riverSand = vec3(0.64, 0.50, 0.32) * (0.90 + fineGrain * 0.18);
-           finalCol = mix(finalCol, riverSand, sandBand * 0.65);
-           float wetBand = (1.0 - smoothstep(-0.05, 0.55, wp.y)) * riverCorridor;
-           finalCol = mix(finalCol, finalCol * vec3(0.78, 0.76, 0.72), wetBand * 0.42);
-         }
+           // Sun-baked sandy riverbank ONLY along the actual river corridor!
+           float riverX = -148.0 + sin(wp.z * 0.0105) * 32.0 + cos(wp.z * 0.0052 + 0.6) * 18.0;
+           float riverCorridor = 1.0 - smoothstep(24.0, 48.0, abs(wp.x - riverX));
+           if (wp.y < 1.75 && cliffMask < 0.8 && riverCorridor > 0.01) {
+             float sandBand = (1.0 - smoothstep(0.22, 1.65, wp.y)) * (1.0 - cliffMask) * riverCorridor;
+             vec3 riverSand = vec3(0.70, 0.56, 0.36) * (0.55 + dirtSample * 0.65);
+             finalCol = mix(finalCol, riverSand, sandBand * 0.68);
+           }
 
-         diffuseColor.rgb = finalCol;`,
-      )
-      .replace(
-        '#include <roughnessmap_fragment>',
-        `#include <roughnessmap_fragment>
-         float rX = -148.0 + sin(vTerrainWorldPos.z * 0.0105) * 32.0 + cos(vTerrainWorldPos.z * 0.0052 + 0.6) * 18.0;
-         float rMask = 1.0 - smoothstep(22.0, 44.0, abs(vTerrainWorldPos.x - rX));
-         float wetRoughMask = (1.0 - smoothstep(0.0, 0.85, vTerrainWorldPos.y)) * rMask;
-         float cliffRoughMask = smoothstep(0.90, 0.74, normalize(vTerrainWorldNorm).y);
-         roughnessFactor = mix(roughnessFactor, 0.82, cliffRoughMask);
-         roughnessFactor = mix(roughnessFactor, 0.22, wetRoughMask);`,
-      );
-  };
+           diffuseColor.rgb = finalCol;`,
+        );
+    };
+  }
 
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
@@ -622,11 +619,11 @@ export function createTerrainHeightTexture(resolution = 512): THREE.DataTexture 
         const trail = getTrailFactor(wx, wz);
         grassWeight *= 1 - smoothstep(0.18, 0.55, trail);
       }
-      // Clear grass off the entire Iron Horse Ranch dusty homestead yard!
+      // Clear grass off the entire Iron Horse Ranch dusty homestead yard (barn + corral + water tower!)
       if (grassWeight > 0) {
-        const distR = Math.hypot(wx - LANDMARKS.ranchCorral.x, wz - LANDMARKS.ranchCorral.z);
-        if (distR < 40) {
-          grassWeight *= smoothstep(26, 40, distR);
+        const distR = Math.hypot(wx - (LANDMARKS.ranchCorral.x - 10), wz - (LANDMARKS.ranchCorral.z + 2));
+        if (distR < 46) {
+          grassWeight *= smoothstep(30, 46, distR);
         }
       }
       // Clear grass off County Fair dirt oval & grandstands
