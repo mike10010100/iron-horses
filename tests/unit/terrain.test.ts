@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ECHO_MESA_SWITCHBACK,
   FAIR_OVAL,
   getBiomeAt,
   getFairOvalTrackDistance,
@@ -37,6 +38,17 @@ describe('frontier terrain heightmap and biomes', () => {
       maxSlope = Math.max(maxSlope, getTerrainSlopeDeg(mx, z));
     }
     expect(maxSlope).toBeGreaterThan(32);
+
+    // Every point along the carved Echo Mesa Cog Switchback must ascend smoothly with no sheer cliff spikes!
+    for (let i = 0; i < ECHO_MESA_SWITCHBACK.length - 1; i++) {
+      const a = ECHO_MESA_SWITCHBACK[i]!;
+      const b = ECHO_MESA_SWITCHBACK[i + 1]!;
+      for (const frac of [0, 0.5, 1]) {
+        const sx = a[0] + (b[0] - a[0]) * frac;
+        const sz = a[1] + (b[1] - a[1]) * frac;
+        expect(getTerrainSlopeDeg(sx, sz)).toBeLessThan(28);
+      }
+    }
   });
 
   it('flattens the Ranch Corral, Barn footprint, County Fairgrounds oval, and carves dusty trails', () => {

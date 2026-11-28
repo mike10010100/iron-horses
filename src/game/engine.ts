@@ -24,10 +24,10 @@ import { detectInitialQuality, QUALITY_PRESETS, type QualityPreset, type Quality
 import {
   createTerrainHeightTexture,
   createTerrainMesh,
+  ECHO_MESA_PATROL_LOOP,
   FAIR_OVAL,
   getBiomeAt,
   getTerrainHeight,
-  getTerrainNormal,
   getTerrainSlopeDeg,
   isInWater,
   LANDMARKS,
@@ -68,6 +68,8 @@ export interface WildTrainEntity {
   stunTimer: number;
   chargeTimer: number;
   lureTimer: number;
+  climbRouteIdx: number;
+  climbRouteDir: 1 | -1;
 }
 
 interface AiWranglerEntity {
@@ -382,10 +384,8 @@ export class IronHorsesEngine {
   private tmpVecB = new THREE.Vector3();
   private tmpDesiredPos = new THREE.Vector3();
   private tmpDesiredLook = new THREE.Vector3();
-  private tmpNormal = new THREE.Vector3();
+  private tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private tmpQuat = new THREE.Quaternion();
-  private tmpYawQuat = new THREE.Quaternion();
-  private tmpUp = new THREE.Vector3(0, 1, 0);
 
   constructor(canvas: HTMLCanvasElement, onHudUpdate: (snap: HudSnapshot) => void) {
     this.canvas = canvas;
@@ -618,15 +618,32 @@ export class IronHorsesEngine {
       this.spawnWildTrain('classic', x, z, `wild-classic-${idx}`);
     });
 
-    // 2. Echo Mesa Cog Climbers scaling the steep red-rock terraces of Echo Mesa! (Lure down with Bell [H]!)
-    const cliffSpots: [number, number][] = [
-      [20, -162],
-      [44, -174],
-      [34, -196],
-      [58, -166],
+    // 2. Echo Mesa Cog Climbers patrolling the carved mountain switchback & flat summit plateau! (Lure down with Bell [H]!)
+    const climberRouteStarts: [number, 1 | -1][] = [
+      [1, 1],
+      [3, 1],
+      [6, -1],
+      [9, 1],
     ];
-    cliffSpots.forEach(([x, z], idx) => {
-      this.spawnWildTrain('climber', x, z, `wild-climber-${idx}`);
+    climberRouteStarts.forEach(([wpIdx, dir], idx) => {
+      const wp = ECHO_MESA_PATROL_LOOP[wpIdx]!;
+      const nextIdx = Math.max(0, Math.min(ECHO_MESA_PATROL_LOOP.length - 1, wpIdx + dir));
+      const nextWp = ECHO_MESA_PATROL_LOOP[nextIdx]!;
+      const climber = this.spawnWildTrain('climber', wp[0], wp[1], `wild-climber-${idx}`);
+      climber.climbRouteIdx = nextIdx;
+      climber.climbRouteDir = dir;
+      climber.yaw = Math.atan2(nextWp[0] - wp[0], nextWp[1] - wp[1]);
+      climber.targetYaw = climber.yaw;
+      this.alignEntityToTerrain(
+        climber.visual.root,
+        climber.x,
+        climber.z,
+        climber.yaw,
+        0.9,
+        0,
+        climber.genome.scale,
+        climber.visual.tenderGroup,
+      );
     });
 
     // 3. Apex Streamliner Predators patrolling Painted Gorge! (Bait their charge into canyon walls/rocks to STUN!)
@@ -694,7 +711,19 @@ export class IronHorsesEngine {
       stunTimer: 0,
       chargeTimer: 0,
       lureTimer: 0,
+      climbRouteIdx: 2,
+      climbRouteDir: 1,
     };
+    this.alignEntityToTerrain(
+      visual.root,
+      x,
+      z,
+      yaw,
+      breed === 'climber' ? 0.9 : 0.6,
+      0,
+      genome.scale,
+      visual.tenderGroup,
+    );
     this.wildTrains.push(entity);
     return entity;
   }
@@ -1756,7 +1785,17 @@ export class IronHorsesEngine {
       this.updateMountedPlayer(dt);
     } else {
       this.updateOnFootPlayer(dt);
-      this.alignEntityToTerrain(this.mountVisual.root, this.mountX, this.mountZ, this.mountYaw, 0.35);
+      const parkedGenome = this.stable[this.activeMountIndex]!;
+      this.alignEntityToTerrain(
+        this.mountVisual.root,
+        this.mountX,
+        this.mountZ,
+        this.mountYaw,
+        0.55,
+        dt,
+        parkedGenome.scale,
+        this.mountVisual.tenderGroup,
+      );
       if (this.mountHopTimer > 0) {
         this.mountHopTimer = Math.max(0, this.mountHopTimer - dt);
         this.mountVisual.root.position.y += Math.abs(Math.sin(this.mountHopTimer * Math.PI * 3.5)) * 1.4;
@@ -2290,8 +2329,17 @@ export class IronHorsesEngine {
     const fwdX = Math.sin(travelYaw);
     const fwdZ = Math.cos(travelYaw);
 
-    const candX = this.clampWorld(this.mountX + fwdX * this.mountSpeed * dt);
-    const candZ = this.clampWorld(this.mountZ + fwdZ * this.mountSpeed * dt);
+    const fwdGrade =
+      (getTerrainHeight(this.mountX + fwdX * 1.8, this.mountZ + fwdZ * 1.8) -
+        getTerrainHeight(this.mountX - fwdX * 1.8, this.mountZ - fwdZ * 1.8)) /
+      3.6;
+    const cosSlope = this.mountAirborne ? 1 : 1 / Math.sqrt(1 + fwdGrade * fwdGrade);
+    const uphillMult =
+      !this.mountAirborne && this.mountSpeed > 0 && fwdGrade > 0.14
+        ? Math.max(0.65, 1 - fwdGrade * 0.28)
+        : 1.0;
+    const candX = this.clampWorld(this.mountX + fwdX * this.mountSpeed * cosSlope * uphillMult * dt);
+    const candZ = this.clampWorld(this.mountZ + fwdZ * this.mountSpeed * cosSlope * uphillMult * dt);
 
     const currGroundY = getTerrainHeight(this.mountX, this.mountZ);
     const candGroundY = getTerrainHeight(candX, candZ);
@@ -2525,7 +2573,10 @@ export class IronHorsesEngine {
       this.mountX,
       this.mountZ,
       this.mountYaw + this.driftAngle * 0.42,
-      this.mountAirborne ? 0.15 : 0.72,
+      this.mountAirborne ? 0.15 : 0.82,
+      dt,
+      genome.scale,
+      this.mountVisual.tenderGroup,
     );
     this.mountVisual.root.position.y = this.mountY;
     if (this.mountHopTimer > 0) {
@@ -2719,7 +2770,16 @@ export class IronHorsesEngine {
       }
 
       if (t.syncedByServer && t.isGiant) {
-        this.alignEntityToTerrain(t.visual.root, t.x, t.z, t.yaw, 0.55);
+        this.alignEntityToTerrain(
+          t.visual.root,
+          t.x,
+          t.z,
+          t.yaw,
+          0.55,
+          dt,
+          t.genome.scale,
+          t.visual.tenderGroup,
+        );
         t.visual.updateAnimation(dt, t.speed, 0);
         this.emitTrainSteam(t, dt);
         continue;
@@ -2757,16 +2817,40 @@ export class IronHorsesEngine {
       } else if (t.aiState === 'climb') {
         if (t.lureTimer > 0) {
           // Curious Echo Mesa Cog Climber lured toward the player's Brass Bell!
-          t.targetYaw = Math.atan2(px - t.x, pz - t.z);
-          desiredSpeed = t.genome.stats.topSpeed * 0.58;
-        } else {
-          desiredSpeed = t.genome.stats.topSpeed * 0.46;
-          if (t.aiTimer <= 0) {
-            const toCenter = Math.atan2(LANDMARKS.cliffMesa.x - t.x, LANDMARKS.cliffMesa.z - t.z);
-            const dist = Math.hypot(LANDMARKS.cliffMesa.x - t.x, LANDMARKS.cliffMesa.z - t.z);
-            t.targetYaw = dist > 44 ? toCenter : t.yaw + (Math.random() - 0.5) * 1.8;
-            t.aiTimer = 2.0 + Math.random() * 2.5;
+          const toPlayerYaw = Math.atan2(px - t.x, pz - t.z);
+          const lookX = t.x + Math.sin(toPlayerYaw) * 6.5;
+          const lookZ = t.z + Math.cos(toPlayerYaw) * 6.5;
+          // If direct line hits a steep side wall, descend cleanly along the carved switchback toward valley floor!
+          if (getTerrainSlopeDeg(lookX, lookZ) > 36 && t.y > 11) {
+            const downWp = ECHO_MESA_PATROL_LOOP[Math.max(0, t.climbRouteIdx - 1)]!;
+            t.targetYaw = Math.atan2(downWp[0] - t.x, downWp[1] - t.z);
+            if (Math.hypot(downWp[0] - t.x, downWp[1] - t.z) < 11 && t.climbRouteIdx > 0) {
+              t.climbRouteIdx--;
+            }
+          } else {
+            t.targetYaw = toPlayerYaw;
           }
+          desiredSpeed = Math.min(11.5, t.genome.stats.topSpeed * 0.52);
+        } else {
+          // Steady, authentic mountain rack-railway patrol along Echo Mesa's carved switchback & flat summit rim!
+          const wp = ECHO_MESA_PATROL_LOOP[t.climbRouteIdx]!;
+          const dxWp = wp[0] - t.x;
+          const dzWp = wp[1] - t.z;
+          const distWp = Math.hypot(dxWp, dzWp);
+          if (distWp < 10.5) {
+            let nextIdx = t.climbRouteIdx + t.climbRouteDir;
+            if (nextIdx >= ECHO_MESA_PATROL_LOOP.length) {
+              t.climbRouteDir = -1;
+              nextIdx = ECHO_MESA_PATROL_LOOP.length - 2;
+            } else if (nextIdx < 0) {
+              t.climbRouteDir = 1;
+              nextIdx = 1;
+            }
+            t.climbRouteIdx = nextIdx;
+          }
+          const activeWp = ECHO_MESA_PATROL_LOOP[t.climbRouteIdx]!;
+          t.targetYaw = Math.atan2(activeWp[0] - t.x, activeWp[1] - t.z);
+          desiredSpeed = Math.min(9.5, t.genome.stats.topSpeed * 0.42);
         }
       } else if (t.aiState === 'charge') {
         // Painted Gorge Apex Streamliner bull-charge! Bait it into a canyon cliff, arch pillar, or boulder to STUN!
@@ -2845,11 +2929,20 @@ export class IronHorsesEngine {
       t.turnRate = stepYaw / dt;
       t.speed += (desiredSpeed - t.speed) * Math.min(1, dt * 3.2);
 
-      const nx = this.clampWorld(t.x + Math.sin(t.yaw) * t.speed * dt);
-      const nz = this.clampWorld(t.z + Math.cos(t.yaw) * t.speed * dt);
+      const dirX = Math.sin(t.yaw);
+      const dirZ = Math.cos(t.yaw);
+      const gradeFwd =
+        (getTerrainHeight(t.x + dirX * 1.8, t.z + dirZ * 1.8) -
+          getTerrainHeight(t.x - dirX * 1.8, t.z - dirZ * 1.8)) /
+        3.6;
+      const cosGrade = 1 / Math.sqrt(1 + gradeFwd * gradeFwd);
+      const climbDrag = gradeFwd > 0.14 ? Math.max(0.62, 1 - gradeFwd * 0.34) : 1.0;
+      const nx = this.clampWorld(t.x + dirX * t.speed * cosGrade * climbDrag * dt);
+      const nz = this.clampWorld(t.z + dirZ * t.speed * cosGrade * climbDrag * dt);
       const nextSlope = getTerrainSlopeDeg(nx, nz);
 
-      if (t.genome.stats.cliffGrip >= 60 || nextSlope < 28 || getTerrainHeight(nx, nz) <= t.y) {
+      const maxAiSlope = t.genome.stats.cliffGrip >= 60 ? 48 : 28;
+      if (nextSlope < maxAiSlope || getTerrainHeight(nx, nz) <= t.y) {
         t.x = nx;
         t.z = nz;
       } else if (t.aiState === 'charge') {
@@ -2891,8 +2984,17 @@ export class IronHorsesEngine {
       }
 
       t.y = getTerrainHeight(t.x, t.z);
-      this.alignEntityToTerrain(t.visual.root, t.x, t.z, t.yaw, t.genome.stats.cliffGrip >= 60 ? 0.92 : 0.6);
-      t.visual.updateAnimation(dt, t.speed, t.turnRate);
+      this.alignEntityToTerrain(
+        t.visual.root,
+        t.x,
+        t.z,
+        t.yaw,
+        t.genome.stats.cliffGrip >= 60 ? 0.9 : 0.65,
+        dt,
+        t.genome.scale,
+        t.visual.tenderGroup,
+      );
+      t.visual.updateAnimation(dt, t.speed * cosGrade * climbDrag, t.turnRate);
       this.emitTrainSteam(t, dt);
     }
 
@@ -3005,7 +3107,10 @@ export class IronHorsesEngine {
           rp.cowboy.root.position.x,
           rp.cowboy.root.position.z,
           rp.targetYaw,
-          0.6,
+          0.65,
+          dt,
+          rp.mountVisual.root.scale.x || 1,
+          rp.mountVisual.tenderGroup,
         );
         rp.mountVisual.updateAnimation(dt, 10, 0);
         const seat = rp.mountVisual.getWorldRiderSeat(this.tmpVecA);
@@ -3089,7 +3194,16 @@ export class IronHorsesEngine {
       const tx = -Math.sin(r.angle) * rx;
       const tz = Math.cos(r.angle) * rz;
       const yaw = Math.atan2(tx, tz);
-      this.alignEntityToTerrain(r.visual.root, x, z, yaw, 0.5);
+      this.alignEntityToTerrain(
+        r.visual.root,
+        x,
+        z,
+        yaw,
+        0.55,
+        dt,
+        r.visual.root.scale.x || 1,
+        r.visual.tenderGroup,
+      );
       r.visual.updateAnimation(dt, r.speed, 0.25);
 
       r.steamTimer += dt * 4.5;
@@ -3258,22 +3372,74 @@ export class IronHorsesEngine {
     this.env.update(this.elapsed, this.camera.position);
   }
 
+  /**
+   * 4-Point Wheelbase Terrain Grounding + Exponential Slerp Damping + Articulated Coal Tender Pitch:
+   * Samples terrain across front/rear drivers and left/right rails instead of a noisy 1m single point,
+   * clamps roll tightly so trains never tip sideways like spiders on cliff walls, smooths orientation & elevation,
+   * and pitches the articulated tender around its drawbar hitch so it hugs mountain grades seamlessly!
+   */
   private alignEntityToTerrain(
     obj: THREE.Object3D,
     x: number,
     z: number,
     yaw: number,
     tiltBlend: number,
+    dt = 0,
+    scale = 1,
+    tenderGroup?: THREE.Group | null,
   ): void {
-    const y = getTerrainHeight(x, z);
-    obj.position.set(x, y, z);
+    const fwdX = Math.sin(yaw);
+    const fwdZ = Math.cos(yaw);
+    const rightX = Math.cos(yaw);
+    const rightZ = -Math.sin(yaw);
 
-    const n = getTerrainNormal(x, z, this.tmpNormal);
-    n.lerp(this.tmpUp, 1 - tiltBlend).normalize();
+    const halfLen = 2.5 * scale;
+    const halfTrack = 1.05 * scale;
 
-    const tiltQuat = this.tmpQuat.setFromUnitVectors(this.tmpUp, n);
-    const yawQuat = this.tmpYawQuat.setFromAxisAngle(this.tmpUp, yaw);
-    obj.quaternion.copy(tiltQuat).multiply(yawQuat);
+    const hC = getTerrainHeight(x, z);
+    const hF = getTerrainHeight(x + fwdX * halfLen, z + fwdZ * halfLen);
+    const hB = getTerrainHeight(x - fwdX * halfLen, z - fwdZ * halfLen);
+    const hR = getTerrainHeight(x + rightX * halfTrack, z + rightZ * halfTrack);
+    const hL = getTerrainHeight(x - rightX * halfTrack, z - rightZ * halfTrack);
+
+    const chordY = (hF + hB) * 0.5;
+    const ridgeLift = Math.max(0, hC - chordY) * 0.35;
+    const targetY = hC * 0.5 + chordY * 0.5 + ridgeLift;
+
+    if (dt > 0) {
+      const yAlpha = 1 - Math.exp(-dt * 18);
+      obj.position.set(x, obj.position.y + (targetY - obj.position.y) * yAlpha, z);
+    } else {
+      obj.position.set(x, targetY, z);
+    }
+
+    const rawPitch = -Math.atan2(hF - hB, halfLen * 2);
+    const rawRoll = Math.atan2(hR - hL, halfTrack * 2);
+    const pitch = Math.max(-0.72, Math.min(0.72, rawPitch * tiltBlend));
+    const roll = Math.max(-0.28, Math.min(0.28, rawRoll * tiltBlend * 0.62));
+
+    this.tmpEuler.set(pitch, yaw, roll, 'YXZ');
+    this.tmpQuat.setFromEuler(this.tmpEuler);
+    if (dt > 0) {
+      obj.quaternion.slerp(this.tmpQuat, 1 - Math.exp(-dt * 9.5));
+    } else {
+      obj.quaternion.copy(this.tmpQuat);
+    }
+
+    if (tenderGroup) {
+      const hitchDist = 3.2 * scale;
+      const rearDist = 6.4 * scale;
+      const hHitch = getTerrainHeight(x - fwdX * hitchDist, z - fwdZ * hitchDist);
+      const hTenderRear = getTerrainHeight(x - fwdX * rearDist, z - fwdZ * rearDist);
+      const tenderWorldPitch = -Math.atan2(hHitch - hTenderRear, rearDist - hitchDist) * tiltBlend;
+      const targetRelPitch = Math.max(-0.38, Math.min(0.38, tenderWorldPitch - pitch));
+      tenderGroup.rotation.order = 'YXZ';
+      if (dt > 0) {
+        tenderGroup.rotation.x += (targetRelPitch - tenderGroup.rotation.x) * (1 - Math.exp(-dt * 10));
+      } else {
+        tenderGroup.rotation.x = targetRelPitch;
+      }
+    }
   }
 
   private findNearestWildTrain(maxDist: number): WildTrainEntity | null {

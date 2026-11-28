@@ -67,6 +67,33 @@ export function getRiverHalfWidth(z: number): number {
   return 20 + basinWiden;
 }
 
+/** Smooth 14m-wide cog-railway switchback shelf carved up Echo Mesa's SE->E->NE flank onto the flat summit! */
+export const ECHO_MESA_SWITCHBACK: readonly (readonly [number, number, number])[] = [
+  [36, -144, 5.2],
+  [64, -152, 11.2],
+  [92, -172, 20.0],
+  [104, -196, 29.2],
+  [100, -222, 38.2],
+  [80, -242, 46.2],
+  [50, -244, 50.2],
+  [36, -228, 51.0],
+];
+
+/** Complete scenic Echo Mesa switchback + summit tableland patrol waypoints for Cog Climbers! */
+export const ECHO_MESA_PATROL_LOOP: readonly (readonly [number, number])[] = [
+  [36, -144],
+  [64, -152],
+  [92, -172],
+  [104, -196],
+  [100, -222],
+  [80, -242],
+  [50, -244],
+  [36, -228],
+  [12, -216],
+  [34, -200],
+  [58, -214],
+];
+
 // Handcrafted dusty frontier trails connecting every valley landmark cleanly (guides player sightlines!)
 const FRONTIER_TRAILS: readonly (readonly [number, number])[][] = [
   // 1. Homestead Road: Ranch -> Spawn -> Meadow Crossroads -> River Arch -> River Ford
@@ -90,11 +117,18 @@ const FRONTIER_TRAILS: readonly (readonly [number, number])[][] = [
     [34, -84],
     [6, 18],
   ],
-  // 3. Echo Mesa Approach Trail: North Meadow -> Echo Mesa Switchback Foot
+  // 3. Echo Mesa Approach Trail & Carved Cog-Railway Switchback Grade -> Summit Plateau!
   [
     [34, -84],
     [36, -135],
-    [36, -154],
+    [36, -144],
+    [64, -152],
+    [92, -172],
+    [104, -196],
+    [100, -222],
+    [80, -242],
+    [50, -244],
+    [36, -228],
   ],
   // 4. County Fair Road: Spawn -> East Valley -> Fairgrounds West Gate
   [
@@ -197,15 +231,45 @@ function monumentMesa(
   if (dist >= 1.38) return 0;
 
   const apron = (1 - smoothstep(0.84, 1.36, dist)) * 0.22;
-  const cliffRaw = 1 - smoothstep(0.5, 0.9, dist);
+  const cliffRaw = 1 - smoothstep(0.48, 0.92, dist);
   const terraces = 5;
   const stepBase = Math.floor(cliffRaw * terraces) / terraces;
   const stepFrac = (cliffRaw * terraces) % 1;
-  const terraced = stepBase + smoothstep(0.14, 0.86, stepFrac) / terraces;
-  const cliff = (cliffRaw * 0.35 + terraced * 0.65) * 0.78;
+  const terraced = stepBase + smoothstep(0.08, 0.92, stepFrac) / terraces;
+  const cliff = (cliffRaw * 0.56 + terraced * 0.44) * 0.78;
   const plateauNoise = dist < 0.52 ? fbm(x * 0.025, z * 0.025) * 0.55 : 0;
 
   return (apron + cliff) * height + plateauNoise;
+}
+
+/** Smoothly carves the 14m-wide Echo Mesa cog-railway switchback shelf into the mesa flank (zero side-cliff roll!). */
+function blendEchoMesaSwitchback(x: number, z: number, baseH: number): number {
+  if (x < 16 || x > 124 || z > -124 || z < -264) return baseH;
+  let bestDistSq = 999999;
+  let bestTargetH = baseH;
+  let bestProgress = 0;
+  const segCount = ECHO_MESA_SWITCHBACK.length - 1;
+  for (let i = 0; i < segCount; i++) {
+    const a = ECHO_MESA_SWITCHBACK[i]!;
+    const b = ECHO_MESA_SWITCHBACK[i + 1]!;
+    const dx = b[0] - a[0];
+    const dz = b[1] - a[1];
+    const lenSq = dx * dx + dz * dz;
+    const t = lenSq > 1e-5 ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / lenSq)) : 0;
+    const cx = a[0] + dx * t;
+    const cz = a[1] + dz * t;
+    const dSq = (x - cx) ** 2 + (z - cz) ** 2;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      bestTargetH = a[2] + (b[2] - a[2]) * t;
+      bestProgress = (i + t) / segCount;
+    }
+  }
+  const dist = Math.sqrt(bestDistSq);
+  if (dist >= 17.5) return baseH;
+  const endFade = smoothstep(0.0, 0.06, bestProgress) * (1 - smoothstep(0.94, 1.0, bestProgress));
+  const roadBlend = (1 - smoothstep(6.2, 17.5, dist)) * endFade;
+  return baseH * (1 - roadBlend) + bestTargetH * roadBlend;
 }
 
 function getJumpRampElevation(x: number, z: number): number {
@@ -268,6 +332,9 @@ export function getTerrainHeight(x: number, z: number): number {
   const southRim = monumentMesa(x, z, 30, 345, 120, 68, 44);
 
   h += Math.max(echoMesa, westButte, nwSpire, neCanyonWall, eastGorgeRidge, swMesa, southRim);
+
+  // Carve smooth 14m-wide Echo Mesa Cog-Railway Switchback Grade up the eastern flank to the summit!
+  h = blendEchoMesaSwitchback(x, z, h);
 
   // Add natural sculpted canyon dirt jump ramps!
   h += getJumpRampElevation(x, z);

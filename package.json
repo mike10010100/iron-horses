@@ -1,6 +1,6 @@
 {
   "name": "iron-horses",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "private": true,
   "description": "A Wild West survival game where horses are locomotives — lasso wild steam trains, climb red-rock cliffs, hunt giants with 12 wranglers, race at the county fair, and cross-breed hybrids.",
   "type": "module",
