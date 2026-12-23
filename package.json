@@ -20,17 +20,17 @@
     "start": "tsx server/index.ts"
   },
   "dependencies": {
-    "three": "^0.174.0",
-    "ws": "^8.18.1"
+    "three": "^0.187.0",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.9",
+    "@biomejs/biome": "^2.6.11",
     "@types/node": "^22.13.10",
-    "@types/three": "^0.174.0",
+    "@types/three": "^0.187.0",
     "@types/ws": "^8.18.0",
     "concurrently": "^9.1.2",
-    "playwright-core": "^1.59.1",
-    "tsx": "^4.19.3",
+    "playwright-core": "^1.66.1",
+    "tsx": "^4.23.16",
     "typescript": "^5.8.2",
     "vite": "^6.2.2",
     "vitest": "^5.1.2"
