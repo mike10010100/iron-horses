@@ -25,7 +25,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
-    "@types/node": "^22.13.10",
+    "@types/node": "^26.6.12",
     "@types/three": "^0.187.0",
     "@types/ws": "^8.18.0",
     "concurrently": "^10.1.0",
